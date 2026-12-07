@@ -6,7 +6,7 @@ Interfaces of OSIS functions
 """
 
 
-from typing import Literal
+from typing import Any, Literal
 from ..core import REGISTRY
 
 # @REGISTRY.register("Boundary")
@@ -271,6 +271,360 @@ def osis_boundary_lelnk(
 
 
 @REGISTRY.register("Boundary")
+def osis_boundary_glink(
+    nBd: int,
+    eBoundaryType: Literal["GLINK"],
+    link_sys: str,
+    has_nonelastic_hinge: bool,
+    nonelastic_hinge: str,
+    ref_cs: bool,
+    rotate_x_mode: Literal["BETA", "REFPT", "REFV"],
+    mode_paras: float,
+    node_i: int,
+    node_j: int,
+):
+    '''
+    ## 定义或修改一般连接
+    pyosis.boundary.osis_boundary_glink
+
+    Args:
+        nBd (int): 边界编号
+        eBoundaryType (str): 固定为 GLINK
+        link_sys (str): 连接系统名称，由 LinkSys 定义
+        has_nonelastic_hinge (bool): 0 = 不考虑非弹性铰，1 = 考虑非弹性铰
+        nonelastic_hinge (str): 非弹性铰特性值
+        ref_cs (bool): 0 = 参考单元坐标系，1 = 参考整体坐标系
+        rotate_x_mode (str): BETA = Beta 角输入，REFPT = 参考点，REFV = 参考向量
+        mode_paras (float): RotateXMode = BETA 时为角度
+        node_i (int): 节点 I
+        node_j (int): 节点 J
+
+    Notes:
+        非弹性铰暂不支持；RotateXMode 暂时仅支持 BETA，且角度须为零。
+
+    Returns:
+        tuple (bool, str): 是否成功，失败原因
+    '''
+    pass
+
+
+@REGISTRY.register("Boundary")
+def osis_boundary_unilnk(
+    nBd: int,
+    eBoundaryType: Literal["UNILNK"],
+    sub_type: Literal["T", "N"],
+    val: float,
+    node_i: int,
+    node_j: int,
+):
+    '''
+    ## 定义或修改单向弹性连接（仅受拉/仅受压）
+    pyosis.boundary.osis_boundary_unilnk
+
+    Args:
+        nBd (int): 边界编号
+        eBoundaryType (str): 固定为 UNILNK
+        sub_type (str): T = 仅受拉，N = 仅受压
+        val (float): 刚度值
+        node_i (int): 节点 I
+        node_j (int): 节点 J
+
+    Notes:
+        不适用动力分析。
+
+    Returns:
+        tuple (bool, str): 是否成功，失败原因
+    '''
+    pass
+
+
+@REGISTRY.register("Boundary")
+def osis_boundary_unilnk_ml(
+    nBd: int,
+    eBoundaryType: Literal["UNILNK"],
+    sub_type: Literal["ML"],
+    dof: Literal["Dx", "Dy", "Dz", "Rx", "Ry", "Rz"],
+    val: int,
+    node_i: int,
+    node_j: int,
+    beta: float,
+):
+    '''
+    ## 定义或修改多折线单向弹性连接
+    pyosis.boundary.osis_boundary_unilnk_ml
+
+    Args:
+        nBd (int): 边界编号
+        eBoundaryType (str): 固定为 UNILNK
+        sub_type (str): ML = 多折线
+        dof (str): Dx / Dy / Dz / Rx / Ry / Rz
+        val (int): PUCurve 定义的曲线编号
+        node_i (int): 节点 I
+        node_j (int): 节点 J
+        beta (float): 轴向转角（beta 角）
+
+    Notes:
+        不适用动力分析。
+
+    Returns:
+        tuple (bool, str): 是否成功，失败原因
+    '''
+    pass
+
+
+@REGISTRY.register("Boundary")
+def osis_boundary_surf_spt(
+    nBd: int,
+    eBoundaryType: Literal["SURFSPT"],
+    sub_type: Literal["B", "F", "E", "S"],
+    loc: int | str,
+    spring_type: Literal["L", "N", "T"],
+    modulus: float,
+    dir: Literal["LX", "LY", "LZ"] | str | None = None,
+    width: float | None = None,
+):
+    '''
+    ## 定义或修改面弹性支承
+    pyosis.boundary.osis_boundary_surf_spt
+
+    Args:
+        nBd (int): 边界编号
+        eBoundaryType (str): 固定为 SURFSPT
+        sub_type (str): B = 梁单元，F = 平面（面），E = 平面（边），S = 实体（面，暂不支持）
+        loc (int | str): B 可缺省；F 可缺省或填 1；E 必填 1~4（按单元节点顺序选边）
+        spring_type (str): L = 线性，N = 仅受压，T = 仅受拉
+        modulus (float): 分布弹性支承基床系数，按当前力/长度三次方单位输入
+        dir (str): 仅梁使用，LX / LY / LZ 表示单元局部坐标方向
+        width (float): 仅梁使用，分布弹性支承宽度，缺省为 0
+
+    Notes:
+        F/E 忽略 Dir/Width，导出时省略；不兼容含 SecType 的旧命令格式。
+        E 的边编号由 Loc 决定，分配时只填写单元编号。
+
+    Returns:
+        tuple (bool, str): 是否成功，失败原因
+    '''
+    pass
+
+
+@REGISTRY.register("LinkProp")
+def osis_link_prop_bw(
+    index: str,
+    e_type: Literal["BW"],
+    k: float,
+    fy: float,
+    r: float,
+    s: int,
+    a: float,
+    b: float,
+):
+    '''
+    ## 定义或修改 BoucWen 滞后模型
+    pyosis.boundary.osis_link_prop_bw
+
+    命令流：LinkProp, Index, BW, k, Fy, r, s, a, b
+
+    Args:
+        index (str): 非线性连接属性名称
+        e_type (str): 固定为 BW
+        k (float): 弹性刚度
+        fy (float): 屈服强度
+        r (float): 屈后刚度比，取值 0.0~1.0
+        s (int): 屈服指数，大于零
+        a (float): 滞后循环参数 1，取值 0.0~1.0，且 |a|+|b|=1
+        b (float): 滞后循环参数 2，取值 0.0~1.0，且 |a|+|b|=1
+
+    Returns:
+        tuple (bool, str): 是否成功，失败原因
+    '''
+    pass
+
+
+@REGISTRY.register("LinkProp")
+def osis_link_prop_maxwell(
+    index: str,
+    e_type: Literal["MAXWELL"],
+    c: float,
+    v0: float,
+    s: float,
+    kb: float,
+):
+    '''
+    ## 定义或修改 Maxwell 粘弹性模型
+    pyosis.boundary.osis_link_prop_maxwell
+
+    命令流：LinkProp, Index, MAXWELL, c, V0, s, kb
+
+    Args:
+        index (str): 非线性连接属性名称
+        e_type (str): 固定为 MAXWELL
+        c (float): 消能器阻尼，Cd*V0^s
+        v0 (float): 参考速度
+        s (float): 阻尼指数
+        kb (float): 连接弹簧刚度
+
+    Returns:
+        tuple (bool, str): 是否成功，失败原因
+    '''
+    pass
+
+
+@REGISTRY.register("LinkProp")
+def osis_link_prop_kv(
+    index: str,
+    e_type: Literal["KV"],
+    kd: float,
+    c: float,
+    v0: float,
+    s: float,
+):
+    '''
+    ## 定义或修改 Kelvin-Voigt 粘弹性模型
+    pyosis.boundary.osis_link_prop_kv
+
+    命令流：LinkProp, Index, KV, kd, c, V0, s
+
+    Args:
+        index (str): 非线性连接属性名称
+        e_type (str): 固定为 KV
+        kd (float): 消能器刚度
+        c (float): 消能器阻尼，Cd*V0^s
+        v0 (float): 参考速度
+        s (float): 阻尼指数
+
+    Returns:
+        tuple (bool, str): 是否成功，失败原因
+    '''
+    pass
+
+
+@REGISTRY.register("LinkProp")
+def osis_link_prop_kvm(
+    index: str,
+    e_type: Literal["KVM"],
+    kd: float,
+    c: float,
+    v0: float,
+    s: float,
+    kb: float,
+):
+    '''
+    ## 定义或修改阻尼-支撑组合粘弹性模型
+    pyosis.boundary.osis_link_prop_kvm
+
+    命令流：LinkProp, Index, KVM, kd, c, V0, s, kb
+
+    Args:
+        index (str): 非线性连接属性名称
+        e_type (str): 固定为 KVM
+        kd (float): 消能器刚度
+        c (float): 消能器阻尼，Cd*V0^s
+        v0 (float): 参考速度
+        s (float): 阻尼指数
+        kb (float): 连接弹簧刚度
+
+    Returns:
+        tuple (bool, str): 是否成功，失败原因
+    '''
+    pass
+
+
+@REGISTRY.register("LinkPropDel")
+def osis_link_prop_del(index: str):
+    '''
+    删除非线性连接属性
+
+    Args:
+        index (str): 非线性连接属性名称
+
+    Returns:
+        tuple (bool, str): 是否成功，失败原因
+    '''
+    pass
+
+
+@REGISTRY.register("LinkPropMod")
+def osis_link_prop_mod(old_index: str, new_index: str):
+    '''
+    修改非线性连接属性名称
+
+    Args:
+        old_index (str): 原名称
+        new_index (str): 新名称
+
+    Returns:
+        tuple (bool, str): 是否成功，失败原因
+    '''
+    pass
+
+
+@REGISTRY.register("LinkSys")
+def osis_link_sys(
+    index: str,
+    e_type: Literal["VEDAMPER", "HYSDAMPER", "LRB"],
+    *params: Any,
+):
+    '''
+    ## 定义或修改非线性连接系统
+    pyosis.boundary.osis_link_sys
+
+    命令流：LinkSys, Index, Type, Weight, WI, AddMass, Mass, MI,
+        Dx, KDx, CDx[, NonlinearDx, PropDx],
+        Dy, KDy, CDy[, NonlinearDy, PropDy],
+        Dz, KDz, CDz[, NonlinearDz, PropDz],
+        Rx, KRx, CRx[, NonlinearRx, PropRx],
+        Ry, KRy, CRy[, NonlinearRy, PropRy],
+        Rz, KRz, CRz[, NonlinearRz, PropRz],
+        Coupling, CouplingProp, ShearPos, SDy, SDz
+
+    Args:
+        index (str): 连接系统名称
+        e_type (str): VEDAMPER = 粘弹性消能器，HYSDAMPER = 滞后系统，LRB = 铅芯橡胶隔震支座
+        *params: 与命令流一致的剩余字段。每个自由度先输入启用标志，
+            启用时跟刚度、阻尼；支持非线性的自由度再跟非线性标志与 LinkProp 名称
+            （LRB 仅 Dy、Dz 支持非线性）。最后依次为 Coupling、ShearPos；
+            Coupling = 1 时中间给出 6x6 刚度矩阵与阻尼矩阵，ShearPos = 1 时后跟 SDy、SDz。
+
+    Notes:
+        自重、附加质量、耦合与剪切连接位置在当前版本不支持，相应字段须为零/空。
+        非线性属性类型须匹配：HYSDAMPER 只能用 BW；VEDAMPER 只能用 KV、KVM、MAXWELL。
+
+    Returns:
+        tuple (bool, str): 是否成功，失败原因
+    '''
+    pass
+
+
+@REGISTRY.register("LinkSysDel")
+def osis_link_sys_del(index: str):
+    '''
+    删除非线性连接系统
+
+    Args:
+        index (str): 连接系统名称
+
+    Returns:
+        tuple (bool, str): 是否成功，失败原因
+    '''
+    pass
+
+
+@REGISTRY.register("LinkSysMod")
+def osis_link_sys_mod(old_index: str, new_index: str):
+    '''
+    修改非线性连接系统名称
+
+    Args:
+        old_index (str): 原名称
+        new_index (str): 新名称
+
+    Returns:
+        tuple (bool, str): 是否成功，失败原因
+    '''
+    pass
+
+
+@REGISTRY.register("Boundary")
 def osis_boundary_section_factor(
     nBd: int,
     eBoundaryType: Literal["SECF"],
@@ -319,6 +673,9 @@ def osis_boundary_soilspring(
     su: float | str | None = None,
     e50: float | str | None = None,
     j: float | str | None = None,
+    k0: float | str | None = None,
+    kh: float | str | None = None,
+    k1: float | str | None = None,
 ):
     '''
     ## 定义或修改土弹簧
@@ -328,7 +685,7 @@ def osis_boundary_soilspring(
         nBd (int): 编号
         e_boundary_type (str): 固定为 SOILSPRING
         n_coor (int | str): 局部坐标系编号，"" 代表缺省（全局坐标系）
-        curve_type (int): 土反力曲线类型，1 = API 规范，0 = MIDAS（预留，暂不支持）
+        curve_type (int): 土反力曲线类型，1 = API 规范，0 = MIDAS
         soil_type (str): SAND = 砂土，CLAY = 黏土
         ground_lv (float): 地面标高，埋深 z = ground_lv - 节点标高，仅 z > 0 的节点生成土弹簧
         d (float): 桩直径，必须大于零
@@ -338,11 +695,16 @@ def osis_boundary_soilspring(
         su (float | str): 不排水抗剪强度，仅黏土必填；砂土留空
         e50 (float | str): 参考应变，仅黏土必填；砂土留空
         j (float | str): 经验系数，仅黏土，可缺省（缺省取 0.5）；砂土留空
+        k0 (float): MIDAS 静止土压力系数，必填且大于零
+        kh (float): MIDAS 地基反力系数，必填且大于零
+        k1 (float): MIDAS 黏土初始土模量，黏土必填且大于零；砂土留空
 
     Notes:
-        黏土必须保留 phi、k 两个空字段，用 "" 占位；None 会让整列消失，
-        后面的 su、e50、j 会错位到前一列。
-        尾部 su、e50、j 属缺省参数，可以省略省列。
+        API（curve_type = 1）：黏土必须保留 phi、k 两个空字段，用 "" 占位；
+        None 会让整列消失，后面的 su、e50、j 会错位到前一列。尾部 su、e50、j
+        属缺省参数，可以省略省列。
+        MIDAS（curve_type = 0）：在原字段后追加 K0、Kh（黏土再追加 K1），
+        原有字段位置不变；砂土的 K1 必须留空。
         砂土的 k 缺省时按 phi 分段线性插值：phi <= 25 度取 5400，30 度取 11000，
         35 度取 22000，phi >= 40 度取 45000，此表固定使用 kN/m³。
 

@@ -9,4 +9,5 @@ from .seismic import (
     osis_rspec_anal_del,
     osis_rspec_anal_mod,
 )
+from .transient import *
 from .manager import DynamicManager, dynamic_manager

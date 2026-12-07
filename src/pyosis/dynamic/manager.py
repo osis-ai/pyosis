@@ -25,6 +25,27 @@ from .seismic import (
     osis_rspec_anal_del,
     osis_rspec_anal_mod,
 )
+from .transient import (
+    osis_transient_opt,
+    osis_transient_opt_del,
+    osis_time_tbl,
+    osis_time_tbl_del,
+    osis_time_tbl_mod,
+    osis_impl_config,
+    osis_impl_config_del,
+    osis_impl_config_mod,
+    osis_trans_anal,
+    osis_trans_anal_mod,
+    osis_trans_anal_del,
+    osis_trans_anal_inc,
+    osis_trans_output_node,
+    osis_trans_output_beam_force,
+    osis_trans_output_beam_stress,
+    osis_trans_output_truss,
+    osis_trans_output_link,
+    osis_trans_output_del,
+    osis_trans_output_mod,
+)
 from ..core.client import osis_client
 from ..core.basic_manager import BasicManager
 
@@ -846,6 +867,297 @@ class RspecAnalManager(BasicManager):
     def __repr__(self):
         return "RspecAnalManager()"
 
+class TransientOptManager:
+    """瞬态分析整体控制选项管理器（TransientOpt 命令族）"""
+
+    def create(
+        self,
+        inelastic_hinge_output: int = 0,
+        fiber_section_output: int = 0,
+        energy_result: int = 0,
+        viscous_damper: int = 0,
+        viscoelastic_damper: int = 0,
+    ) -> None:
+        '''定义或修改瞬态分析整体控制选项
+
+        Args:
+            inelastic_hinge_output: 非弹性铰输出，0/1/2
+            fiber_section_output: 纤维截面输出，0/1/2
+            energy_result: 是否输出能量结果，0 = 不输出，1 = 输出
+            viscous_damper: 粘滞阻尼器结果，0 = 不输出，1 = 输出
+            viscoelastic_damper: 粘弹性阻尼器结果，0 = 不输出，1 = 输出
+
+        Raises:
+            RuntimeError: 创建失败时抛出
+        '''
+        ok, err = osis_transient_opt(
+            inelastic_hinge_output, fiber_section_output, energy_result,
+            viscous_damper, viscoelastic_damper,
+        )
+        if not ok:
+            raise RuntimeError(f"设置瞬态分析控制选项失败: {err}")
+
+    def delete(self) -> None:
+        '''删除瞬态分析整体控制选项'''
+        ok, err = osis_transient_opt_del()
+        if not ok:
+            raise RuntimeError(f"删除瞬态分析控制选项失败: {err}")
+
+    def __repr__(self) -> str:
+        return "TransientOptManager()"
+
+
+class TimeTableManager:
+    """时程函数表管理器（TimeTbl 命令族）"""
+
+    def create(
+        self,
+        index: str,
+        data_type: Literal["NACC", "ACC", "FORCE", "MOMENT"],
+        is_scalar: int,
+        val: float,
+        g: float,
+        *pairs: float,
+    ) -> None:
+        '''定义或修改时程函数表
+
+        Args:
+            index: 时程函数表名称
+            data_type: NACC / ACC / FORCE / MOMENT
+            is_scalar: 0 = 使用缩放系数，1 = 指定最大加速度值
+            val: IsScalar = 0 时为缩放系数；IsScalar = 1 时为最大加速度值
+            g: 重力加速度
+            *pairs: 时刻、值交替展开
+
+        Raises:
+            RuntimeError: 创建失败时抛出
+        '''
+        ok, err = osis_time_tbl(index, data_type, is_scalar, val, g, *pairs)
+        if not ok:
+            raise RuntimeError(f"创建时程函数表 {index} 失败: {err}")
+
+    def delete(self, index: str) -> None:
+        '''删除时程函数表'''
+        ok, err = osis_time_tbl_del(index)
+        if not ok:
+            raise RuntimeError(f"删除时程函数表 {index} 失败: {err}")
+
+    def rename(self, old_index: str, new_index: str) -> None:
+        '''修改时程函数表名称'''
+        ok, err = osis_time_tbl_mod(old_index, new_index)
+        if not ok:
+            raise RuntimeError(
+                f"修改时程函数表名称 {old_index} -> {new_index} 失败: {err}"
+            )
+
+    def __repr__(self) -> str:
+        return "TimeTableManager()"
+
+
+class ImplConfigManager:
+    """隐式时间积分选项管理器（ImplConfig 命令族）"""
+
+    def create(
+        self,
+        index: str,
+        is_linear: int,
+        anal_type: Literal["MS", "DI"],
+        analysed_duration: float,
+        analysed_time_step: float,
+        steps_output: int,
+        damping_model: str,
+        integrator_type: Literal["NEWMARK"],
+        *integrator_paras: float,
+    ) -> None:
+        '''定义或修改隐式时间积分选项
+
+        Args:
+            index: 选项名称
+            is_linear: 0 = 非线性计算，1 = 线性计算
+            anal_type: MS = 模态叠加，DI = 直接积分
+            analysed_duration: 分析时长
+            analysed_time_step: 分析步长
+            steps_output: 输出步数
+            damping_model: 阻尼模型索引
+            integrator_type: 积分类型，NEWMARK
+            *integrator_paras: 模态叠加给 1 个模态数；线性给 gamma、beta；
+                非线性再跟其余 10 个参数
+
+        Raises:
+            RuntimeError: 创建失败时抛出
+        '''
+        ok, err = osis_impl_config(
+            index, is_linear, anal_type, analysed_duration, analysed_time_step,
+            steps_output, damping_model, integrator_type, *integrator_paras,
+        )
+        if not ok:
+            raise RuntimeError(f"创建隐式时间积分选项 {index} 失败: {err}")
+
+    def delete(self, index: str) -> None:
+        '''删除隐式时间积分选项'''
+        ok, err = osis_impl_config_del(index)
+        if not ok:
+            raise RuntimeError(f"删除隐式时间积分选项 {index} 失败: {err}")
+
+    def rename(self, old_index: str, new_index: str) -> None:
+        '''修改隐式时间积分选项名称'''
+        ok, err = osis_impl_config_mod(old_index, new_index)
+        if not ok:
+            raise RuntimeError(
+                f"修改隐式时间积分选项名称 {old_index} -> {new_index} 失败: {err}"
+            )
+
+    def __repr__(self) -> str:
+        return "ImplConfigManager()"
+
+
+class TransientManager:
+    """瞬态分析工况管理器（TransAnal 命令族）"""
+
+    def create(
+        self,
+        index: str,
+        transient_anal_config: str,
+        factor: float | None = None,
+        prompt: str | None = None,
+    ) -> None:
+        '''定义或修改瞬态分析工况
+
+        Args:
+            index: 工况名称
+            transient_anal_config: 瞬态分析选项名称（ImplConfig 定义）
+            factor: 激励缩放系数，可缺省，引擎缺省为 1.0
+            prompt: 工况描述，可缺省
+
+        Raises:
+            RuntimeError: 创建失败时抛出
+        '''
+        ok, err = osis_trans_anal(index, transient_anal_config, factor, prompt)
+        if not ok:
+            raise RuntimeError(f"创建瞬态分析工况 {index} 失败: {err}")
+
+    def delete(self, index: str) -> None:
+        '''删除瞬态分析工况'''
+        ok, err = osis_trans_anal_del(index)
+        if not ok:
+            raise RuntimeError(f"删除瞬态分析工况 {index} 失败: {err}")
+
+    def rename(self, old_index: str, new_index: str) -> None:
+        '''修改瞬态分析工况名称'''
+        ok, err = osis_trans_anal_mod(old_index, new_index)
+        if not ok:
+            raise RuntimeError(
+                f"修改瞬态分析工况名称 {old_index} -> {new_index} 失败: {err}"
+            )
+
+    def include(self, index: str, op: Literal["a", "r", "s"], node_i: int,
+                *fields: Any) -> None:
+        '''添加、移除或替换工况中节点上的激励
+
+        Args:
+            index: 工况名称
+            op: a = 添加，r = 移除，s = 替换
+            node_i: 节点编号
+            *fields: 与命令流一致的剩余字段；op = r 时为空
+
+        Raises:
+            RuntimeError: 操作失败时抛出
+        '''
+        ok, err = osis_trans_anal_inc(index, op, node_i, *fields)
+        if not ok:
+            raise RuntimeError(
+                f"瞬态分析工况 {index} 的节点 {node_i} 激励操作失败: {err}"
+            )
+
+    def __repr__(self) -> str:
+        return "TransientManager()"
+
+
+class TransOutputManager:
+    """时程输出配置管理器（TransOutput 命令族）
+
+    命令流的字段随 ResultType 变化，create 按 ResultType 分发到五种形式。
+    """
+
+    def create(
+        self,
+        index: str,
+        e_type: int,
+        result_type: str,
+        *fields: Any,
+    ) -> None:
+        '''创建或修改时程输出配置
+
+        Args:
+            index: 结果名称
+            e_type: 0 = 图形函数；当前仅允许 0
+            result_type: U/V/A、BEAM、TRUSS、LINK
+            *fields: 其余字段。节点为 (Entity, RefPt, Comp, AnalLC)；
+                BEAM 内力为 (SubType, Entity, Node, Comp, AnalLC)；
+                BEAM 应力为 (SubType, Entity, Node, StressPt, Comp, AnalLC)；
+                TRUSS 为 (SubType, Entity, AnalLC)；
+                LINK 为 (LinkType, Entity, Comp, AnalLC)
+
+        Raises:
+            ValueError: 未知 ResultType
+            RuntimeError: 创建失败时抛出
+        '''
+        rt = str(result_type).strip().upper()
+
+        if rt in ("U", "V", "A"):
+            entity, ref_pt, comp, anal_lc = fields
+            ok, err = osis_trans_output_node(
+                index, e_type, rt, entity, ref_pt, comp, anal_lc
+            )
+        elif rt == "BEAM":
+            sub_type = int(fields[0])
+            if sub_type == 1:
+                entity, node, stress_pt, comp, anal_lc = fields[1:]
+                ok, err = osis_trans_output_beam_stress(
+                    index, e_type, "BEAM", sub_type, entity, node,
+                    stress_pt, comp, anal_lc,
+                )
+            else:
+                entity, node, comp, anal_lc = fields[1:]
+                ok, err = osis_trans_output_beam_force(
+                    index, e_type, "BEAM", sub_type, entity, node, comp, anal_lc
+                )
+        elif rt == "TRUSS":
+            sub_type, entity, anal_lc = fields
+            ok, err = osis_trans_output_truss(
+                index, e_type, "TRUSS", sub_type, entity, anal_lc
+            )
+        elif rt == "LINK":
+            link_type, entity, comp, anal_lc = fields
+            ok, err = osis_trans_output_link(
+                index, e_type, "LINK", link_type, entity, comp, anal_lc
+            )
+        else:
+            raise ValueError(
+                f"未知时程输出类型: {result_type!r}，支持: U, V, A, BEAM, TRUSS, LINK"
+            )
+
+        if not ok:
+            raise RuntimeError(f"创建时程输出配置 {index} ({rt}) 失败: {err}")
+
+    def delete(self, index: str) -> None:
+        '''删除时程输出配置'''
+        ok, err = osis_trans_output_del(index)
+        if not ok:
+            raise RuntimeError(f"删除时程输出配置 {index} 失败: {err}")
+
+    def rename(self, old_index: str, new_index: str) -> None:
+        '''修改时程输出配置名称'''
+        ok, err = osis_trans_output_mod(old_index, new_index)
+        if not ok:
+            raise RuntimeError(
+                f"修改时程输出配置名称 {old_index} -> {new_index} 失败: {err}"
+            )
+
+    def __repr__(self) -> str:
+        return "TransOutputManager()"
+
+
 class DynamicManager:
     """动力分析管理器
 
@@ -870,6 +1182,11 @@ class DynamicManager:
         self._modal = ModOptManager()
         self._seismic = SeisRspSpecManager()
         self._response_spectrum = RspecAnalManager()
+        self._transient_opt = TransientOptManager()
+        self._time_table = TimeTableManager()
+        self._impl_config = ImplConfigManager()
+        self._transient = TransientManager()
+        self._trans_output = TransOutputManager()
 
     @property
     def load_to_mass(self)-> LoadToMassManager:
@@ -886,6 +1203,31 @@ class DynamicManager:
     @property
     def response_spectrum(self) -> RspecAnalManager:
         return self._response_spectrum
+
+    @property
+    def transient_opt(self) -> TransientOptManager:
+        """瞬态分析整体控制选项（TransientOpt 命令族）"""
+        return self._transient_opt
+
+    @property
+    def time_table(self) -> TimeTableManager:
+        """时程函数表（TimeTbl 命令族）"""
+        return self._time_table
+
+    @property
+    def impl_config(self) -> ImplConfigManager:
+        """隐式时间积分选项（ImplConfig 命令族）"""
+        return self._impl_config
+
+    @property
+    def transient(self) -> TransientManager:
+        """瞬态分析工况（TransAnal 命令族）"""
+        return self._transient
+
+    @property
+    def trans_output(self) -> TransOutputManager:
+        """时程输出配置（TransOutput 命令族）"""
+        return self._trans_output
     
     def count(self) -> dict:
         """统计当前工程中荷载转换质量、地震反应谱、反应谱工况的数量。

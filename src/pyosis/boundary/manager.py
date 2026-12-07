@@ -14,11 +14,14 @@
 - GENERALELSTCSPT（一般弹性支承，type=5）
 - RIGID（刚性连接，type=6）
 - SECF（截面特性修改，type=7）
+- GLINK（一般连接，type=8）
 - UNISPT（单向弹性支承，type=9）
+- UNILNK（单向弹性连接，type=10）
 - LELNK（线弹性连接，type=11）
 - SOILSPRING（土弹簧，type=12）
+- SURFSPT（面弹性支承，type=13）
 
-其余类型（GLINK=8 / UNILNK=10 / SURFSPT=13）暂无专用数据类，_from_dict 落到基类 Boundary，
+GLINK / UNILNK / SURFSPT 暂无专用数据类，_from_dict 落到基类 Boundary，
 type_name 仍可正确取名。真实取值以 PrepEnum::Boundary 为准（见 core/enums.py）。
 """
 
@@ -42,11 +45,24 @@ from .interface import (
     osis_boundary_rigid,
     osis_boundary_section_factor,
     osis_boundary_unispt,
+    osis_boundary_unilnk,
+    osis_boundary_unilnk_ml,
     osis_boundary_lelnk,
+    osis_boundary_glink,
+    osis_boundary_surf_spt,
     osis_boundary_soilspring,
     osis_boundary_group,
     osis_boundary_del,
     osis_assign_boundary,
+    osis_link_prop_bw,
+    osis_link_prop_maxwell,
+    osis_link_prop_kv,
+    osis_link_prop_kvm,
+    osis_link_prop_del,
+    osis_link_prop_mod,
+    osis_link_sys,
+    osis_link_sys_del,
+    osis_link_sys_mod,
 )
 
 
@@ -499,6 +515,141 @@ class BoundaryGroup:
 
 
 # ──────────────────────────────────────────────
+# 非线性连接属性 / 连接系统管理类
+# ──────────────────────────────────────────────
+
+
+class LinkPropManager:
+    """非线性连接属性管理器（LinkProp / LinkPropDel / LinkPropMod）
+
+    属性按名称索引，没有查询接口；create 按 Type 分发到对应模型。
+    """
+
+    def create(self, index: str, type: str, *args: Any, **kwargs: Any) -> None:
+        '''创建或修改非线性连接属性（便捷入口，按 Type 分发）
+
+        Args:
+            index: 属性名称
+            type: BW / MAXWELL / KV / KVM
+            *args: 按命令流顺序传给对应模型的参数
+            **kwargs: 对应模型的命名参数
+
+        Raises:
+            ValueError: 未知 Type
+            RuntimeError: 创建失败时抛出
+        '''
+        _creator = {
+            "BW": self.create_bw,
+            "MAXWELL": self.create_maxwell,
+            "KV": self.create_kv,
+            "KVM": self.create_kvm,
+        }
+        type_key = str(type).strip().upper()
+        if type_key not in _creator:
+            raise ValueError(
+                f"未知非线性连接属性类型: {type!r}，支持: {', '.join(_creator)}"
+            )
+        return _creator[type_key](index, *args, **kwargs)
+
+    def create_bw(self, index: str, k: float, fy: float, r: float, s: int,
+                  a: float, b: float) -> None:
+        '''创建或修改 BoucWen 滞后模型（Type = BW）'''
+        ok, err = osis_link_prop_bw(index, "BW", k, fy, r, s, a, b)
+        if not ok:
+            raise RuntimeError(f"创建非线性连接属性 {index} (BW) 失败: {err}")
+
+    def create_maxwell(self, index: str, c: float, v0: float, s: float,
+                       kb: float) -> None:
+        '''创建或修改 Maxwell 粘弹性模型（Type = MAXWELL）'''
+        ok, err = osis_link_prop_maxwell(index, "MAXWELL", c, v0, s, kb)
+        if not ok:
+            raise RuntimeError(f"创建非线性连接属性 {index} (MAXWELL) 失败: {err}")
+
+    def create_kv(self, index: str, kd: float, c: float, v0: float,
+                  s: float) -> None:
+        '''创建或修改 Kelvin-Voigt 粘弹性模型（Type = KV）'''
+        ok, err = osis_link_prop_kv(index, "KV", kd, c, v0, s)
+        if not ok:
+            raise RuntimeError(f"创建非线性连接属性 {index} (KV) 失败: {err}")
+
+    def create_kvm(self, index: str, kd: float, c: float, v0: float,
+                   s: float, kb: float) -> None:
+        '''创建或修改阻尼-支撑组合粘弹性模型（Type = KVM）'''
+        ok, err = osis_link_prop_kvm(index, "KVM", kd, c, v0, s, kb)
+        if not ok:
+            raise RuntimeError(f"创建非线性连接属性 {index} (KVM) 失败: {err}")
+
+    def delete(self, index: str) -> None:
+        '''删除非线性连接属性'''
+        ok, err = osis_link_prop_del(index)
+        if not ok:
+            raise RuntimeError(f"删除非线性连接属性 {index} 失败: {err}")
+
+    def rename(self, old_index: str, new_index: str) -> None:
+        '''修改非线性连接属性名称'''
+        ok, err = osis_link_prop_mod(old_index, new_index)
+        if not ok:
+            raise RuntimeError(
+                f"修改非线性连接属性名称 {old_index} -> {new_index} 失败: {err}"
+            )
+
+    def __repr__(self) -> str:
+        return "LinkPropManager()"
+
+
+class LinkSysManager:
+    """非线性连接系统管理器（LinkSys / LinkSysDel / LinkSysMod）
+
+    系统按名称索引，没有查询接口。命令流字段随各自由度是否启用而变长，
+    create 的剩余字段原样按命令流顺序下发。
+    """
+
+    def create(self, index: str, type: str, *fields: Any) -> None:
+        '''创建或修改非线性连接系统（便捷入口，按 Type 校验）
+
+        Args:
+            index: 连接系统名称
+            type: VEDAMPER / HYSDAMPER / LRB
+            *fields: 与命令流一致的剩余字段：
+                Weight, WI, AddMass, Mass, MI,
+                然后 6 个自由度各先给启用标志，启用时跟 K、C，
+                支持非线性的自由度再跟 Nonlinear、Prop；
+                最后 Coupling、ShearPos（启用时中间补对应参数）
+
+        Raises:
+            ValueError: 未知 Type
+            RuntimeError: 创建失败时抛出
+        '''
+        type_key = str(type).strip().upper()
+        if type_key not in ("VEDAMPER", "HYSDAMPER", "LRB"):
+            raise ValueError(
+                f"未知非线性连接系统类型: {type!r}，支持: VEDAMPER, HYSDAMPER, LRB"
+            )
+        ok, err = osis_link_sys(index, type_key, *fields)
+        if not ok:
+            raise RuntimeError(
+                f"创建非线性连接系统 {index} ({type_key}) 失败: {err}"
+            )
+
+    def delete(self, index: str) -> None:
+        '''删除非线性连接系统'''
+        ok, err = osis_link_sys_del(index)
+        if not ok:
+            raise RuntimeError(f"删除非线性连接系统 {index} 失败: {err}")
+
+    def rename(self, old_index: str, new_index: str) -> None:
+        '''修改非线性连接系统名称'''
+        ok, err = osis_link_sys_mod(old_index, new_index)
+        if not ok:
+            raise RuntimeError(
+                f"修改非线性连接系统名称 {old_index} -> {new_index} 失败: {err}"
+            )
+
+    def __repr__(self) -> str:
+        return "LinkSysManager()"
+
+
+# ──────────────────────────────────────────────
 # BoundaryGroup 管理类
 # ──────────────────────────────────────────────
 
@@ -672,6 +823,8 @@ class BoundaryManager(BasicManager):
 
     def __init__(self) -> None:
         self._group_manager = BoundaryGroupManager()
+        self._link_prop_manager = LinkPropManager()
+        self._link_sys_manager = LinkSysManager()
 
     # ── 数据加载 ──────────────────────────────
 
@@ -713,8 +866,8 @@ class BoundaryManager(BasicManager):
         Args:
             no: 边界编号，None 则自动分配
             type: 边界类型，"GENERAL" / "MSTSLV" / "RELEASE" /
-                  "ELSTCSPT" / "GES" / "RIGID" / "SECF" / "UNISPT" /
-                  "LELNK" / "SOILSPRING"
+                  "ELSTCSPT" / "GES" / "RIGID" / "SECF" / "GLINK" /
+                  "UNISPT" / "UNILNK" / "LELNK" / "SOILSPRING" / "SURFSPT"
             *args: 按位置传给对应 create_* 的参数
             **kwargs: 按关键字传给对应 create_* 的参数
 
@@ -735,9 +888,12 @@ class BoundaryManager(BasicManager):
             "GES": self.create_general_elstcspt,
             "RIGID": self.create_rigid,
             "SECF": self.create_section_factor,
+            "GLINK": self.create_glink,
             "UNISPT": self.create_unispt,
+            "UNILNK": self.create_unilnk,
             "LELNK": self.create_lelnk,
             "SOILSPRING": self.create_soilspring,
+            "SURFSPT": self.create_surf_spt,
         }
         type_key = type.upper()
         if type_key not in _creator:
@@ -1039,6 +1195,51 @@ class BoundaryManager(BasicManager):
             raise RuntimeError(f"创建刚性连接 {no} 失败: {err}")
         return self.get(no)  # type: ignore[return-value]
 
+    def create_glink(
+        self,
+        no: int | None,
+        link_sys: str,
+        has_nonelastic_hinge: bool = 0,
+        nonelastic_hinge: str = "",
+        ref_cs: bool = 0,
+        rotate_x_mode: Literal["BETA", "REFPT", "REFV"] = "BETA",
+        mode_paras: float = 0.0,
+        node_i: int = None,
+        node_j: int = None,
+    ) -> Boundary:
+        '''创建一般连接
+
+        通过 LinkSys 定义的非线性连接系统在两个节点之间建立连接。
+
+        Args:
+            no: 边界编号，None 时自动分配
+            link_sys: 连接系统名称，由 LinkSys 定义
+            has_nonelastic_hinge: 0 = 不考虑非弹性铰，1 = 考虑非弹性铰
+            nonelastic_hinge: 非弹性铰特性值
+            ref_cs: 0 = 参考单元坐标系，1 = 参考整体坐标系
+            rotate_x_mode: BETA = Beta 角输入，REFPT = 参考点，REFV = 参考向量
+            mode_paras: RotateXMode = BETA 时为角度
+            node_i: 节点 I
+            node_j: 节点 J
+
+        Returns:
+            Boundary 对象
+
+        Notes:
+            非弹性铰暂不支持；RotateXMode 暂时仅支持 BETA，且角度须为零。
+        '''
+        if no is None:
+            no = self._next_no()
+        if node_i is None or node_j is None:
+            raise ValueError("一般连接必须给出节点 I 和节点 J")
+        ok, err = osis_boundary_glink(
+            no, "GLINK", link_sys, has_nonelastic_hinge, nonelastic_hinge,
+            ref_cs, rotate_x_mode, mode_paras, node_i, node_j,
+        )
+        if not ok:
+            raise RuntimeError(f"创建一般连接 {no} 失败: {err}")
+        return self.get(no)  # type: ignore[return-value]
+
     def create_section_factor(
         self,
         no: int | None,
@@ -1127,6 +1328,48 @@ class BoundaryManager(BasicManager):
             raise RuntimeError(f"创建单向弹性支承 {no} 失败: {err}")
         return self.get(no)  # type: ignore[return-value]
 
+    def create_unilnk(
+        self,
+        no: int | None,
+        sub_type: Literal["T", "N", "ML"],
+        *args: Any,
+    ) -> Boundary:
+        '''创建单向弹性连接
+
+        按 SubType 分发：
+            * T / N：args = (val, node_i, node_j)
+            * ML：   args = (dof, val, node_i, node_j, beta)
+
+        Args:
+            no: 边界编号，None 时自动分配
+            sub_type: T = 仅受拉，N = 仅受压，ML = 多折线
+            *args: 对应分支的剩余字段
+
+        Returns:
+            Boundary 对象
+
+        Notes:
+            不适用动力分析。
+        '''
+        if no is None:
+            no = self._next_no()
+        sub = str(sub_type).upper()
+        if sub == "ML":
+            dof, val, node_i, node_j, beta = args
+            ok, err = osis_boundary_unilnk_ml(
+                no, "UNILNK", "ML", dof, val, node_i, node_j, beta
+            )
+        elif sub in ("T", "N"):
+            val, node_i, node_j = args
+            ok, err = osis_boundary_unilnk(
+                no, "UNILNK", sub, val, node_i, node_j
+            )
+        else:
+            raise ValueError(f"未知单向弹性连接类型: {sub_type!r}，支持: T, N, ML")
+        if not ok:
+            raise RuntimeError(f"创建单向弹性连接 {no} 失败: {err}")
+        return self.get(no)  # type: ignore[return-value]
+
     def create_lelnk(
         self,
         no: int | None,
@@ -1212,16 +1455,19 @@ class BoundaryManager(BasicManager):
         su: float | str | None = None,
         e50: float | str | None = None,
         j: float | str | None = None,
+        k0: float | str | None = None,
+        kh: float | str | None = None,
+        k1: float | str | None = None,
     ) -> Boundary:
         '''创建土弹簧
 
         土弹簧边界分配到地面标高以下的桩节点后，程序按各节点埋深自动生成土弹簧，
-        土抗力曲线按 API 规范由土体参数自动生成。
+        由 curve_type 选择 API 或 MIDAS 方法生成土抗力曲线。
 
         Args:
             no: 边界编号，None 时自动分配
             coor: 局部坐标系编号，"" 代表缺省（全局坐标系）
-            curve_type: 土反力曲线类型，1 = API 规范，0 = MIDAS（预留，暂不支持）
+            curve_type: 土反力曲线类型，1 = API 规范，0 = MIDAS
             soil_type: SAND = 砂土，CLAY = 黏土
             ground_lv: 地面标高，埋深 z = ground_lv - 节点标高，仅 z > 0 的节点生成土弹簧
             d: 桩直径，必须大于零
@@ -1231,17 +1477,20 @@ class BoundaryManager(BasicManager):
             su: 不排水抗剪强度，仅黏土必填；砂土留空
             e50: 参考应变，仅黏土必填；砂土留空
             j: 经验系数，仅黏土，可缺省（缺省取 0.5）；砂土留空
+            k0: MIDAS 静止土压力系数，MIDAS 必填且大于零
+            kh: MIDAS 地基反力系数，MIDAS 必填且大于零
+            k1: MIDAS 黏土初始土模量，黏土必填且大于零；砂土必须留空
 
         Returns:
             Boundary 对象
 
         Raises:
-            ValueError: 参数不满足该土类要求时抛出
+            ValueError: 参数不满足该方法或土类要求时抛出
         '''
         if no is None:
             no = self._next_no()
-        if int(curve_type) != 1:
-            raise ValueError(f"土反力曲线类型 {curve_type} 暂不支持，仅支持 1 = API 规范")
+        if int(curve_type) not in (0, 1):
+            raise ValueError(f"土反力曲线类型 {curve_type} 不支持，仅支持 1 = API、0 = MIDAS")
         if d <= 0:
             raise ValueError(f"桩直径必须大于零: {d}")
         if gamma <= 0:
@@ -1268,12 +1517,74 @@ class BoundaryManager(BasicManager):
         else:
             raise ValueError(f"未知土类: {soil_type!r}，支持: SAND, CLAY")
 
+        if int(curve_type) == 0:
+            if k0 is None or kh is None:
+                raise ValueError("MIDAS 土弹簧必须给出 K0 和 Kh")
+            if float(k0) <= 0 or float(kh) <= 0:
+                raise ValueError(f"MIDAS 的 K0、Kh 必须大于零: K0={k0}, Kh={kh}")
+            if soil == "SAND":
+                if k1 is not None and str(k1).strip() != "":
+                    raise ValueError("MIDAS 砂土使用 k，尾部 K1 必须留空")
+                k1 = None
+                # Su、E50、J 虽不使用，但 K0/Kh 跟在其后，必须用空字段占位
+                if k is None:
+                    k = ""
+                su = e50 = j = ""
+            else:
+                if k1 is None:
+                    raise ValueError("MIDAS 黏土必须给出初始土模量 K1")
+                if float(k1) <= 0:
+                    raise ValueError(f"MIDAS 黏土的 K1 必须大于零: {k1}")
+                if j is None:
+                    j = ""
+        else:
+            k0 = kh = k1 = None
+
         ok, err = osis_boundary_soilspring(
             no, "SOILSPRING", coor or "", curve_type, soil,
-            ground_lv, d, gamma, phi, k, su, e50, j,
+            ground_lv, d, gamma, phi, k, su, e50, j, k0, kh, k1,
         )
         if not ok:
             raise RuntimeError(f"创建土弹簧 {no} 失败: {err}")
+        return self.get(no)  # type: ignore[return-value]
+
+    def create_surf_spt(
+        self,
+        no: int | None,
+        sub_type: Literal["B", "F", "E", "S"],
+        loc: int | str,
+        spring_type: Literal["L", "N", "T"],
+        modulus: float,
+        dir: Literal["LX", "LY", "LZ"] | None = None,
+        width: float | None = None,
+    ) -> Boundary:
+        '''创建面弹性支承
+
+        Args:
+            no: 边界编号，None 时自动分配
+            sub_type: B = 梁单元，F = 平面（面），E = 平面（边），S = 实体（面，暂不支持）
+            loc: B 可缺省；F 可缺省或填 1；E 必填 1~4（按单元节点顺序选边）
+            spring_type: L = 线性，N = 仅受压，T = 仅受拉
+            modulus: 分布弹性支承基床系数，按当前力/长度三次方单位输入
+            dir: 仅梁使用，LX / LY / LZ 表示单元局部坐标方向
+            width: 仅梁使用，分布弹性支承宽度，缺省为 0
+
+        Returns:
+            Boundary 对象
+
+        Notes:
+            F/E 忽略 Dir/Width，导出时省略；不兼容含 SecType 的旧命令格式。
+            E 的边编号由 Loc 决定，分配时只填写单元编号，不使用 PLANARFACE 标记。
+        '''
+        if no is None:
+            no = self._next_no()
+        if loc is None:
+            loc = ""
+        ok, err = osis_boundary_surf_spt(
+            no, "SURFSPT", sub_type, loc, spring_type, modulus, dir, width
+        )
+        if not ok:
+            raise RuntimeError(f"创建面弹性支承 {no} 失败: {err}")
         return self.get(no)  # type: ignore[return-value]
 
     def delete(self, no: int) -> None:
@@ -1356,6 +1667,16 @@ class BoundaryManager(BasicManager):
             >>> bg = boundary_manager.group.get("桥台1")
         """
         return self._group_manager
+
+    @property
+    def link_prop(self) -> LinkPropManager:
+        """非线性连接属性管理器（LinkProp 命令族）"""
+        return self._link_prop_manager
+
+    @property
+    def link_sys(self) -> LinkSysManager:
+        """非线性连接系统管理器（LinkSys 命令族）"""
+        return self._link_sys_manager
 
     def __repr__(self) -> str:
         return f"BoundaryManager()"
