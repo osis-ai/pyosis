@@ -412,6 +412,10 @@ def _to_df(
     """
     rows = []
     for case in cases:
+        if not (case.get(rows_key) or []):
+            # 施工阶段派生的子工况（徐变/收缩/钢束等）会以空表返回,没有数据可翻。
+            # 跳过而不是报错:空表头会被 _translate 当成"求解器改了表头"。
+            continue
         meta = {"loadCase": case.get("loadCase"), "source": case.get("source")}
         for r in _rows_to_dicts(case, kind):
             rows.append({**meta, **r})
@@ -424,6 +428,8 @@ def _by_part_df(cases: list[dict], kind: str) -> pd.DataFrame:
     for case in cases:
         meta = {"loadCase": case.get("loadCase"), "source": case.get("source")}
         for part_id, part_rows in (case.get("parts") or {}).items():
+            if not part_rows:
+                continue
             # parts 的行与 rows 同列,但只有列定义在主对象上
             part_case = {
                 "columns": case.get("columns"),
