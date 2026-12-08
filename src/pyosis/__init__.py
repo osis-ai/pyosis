@@ -11,6 +11,14 @@ __version__ = "1.0.0"
 
 from .core.engine import OSISEngine
 from .core.batch import batch, flush, batch_state, BatchError
+from .model import (
+    Model,
+    diff_models,
+    quantities,
+    read_model,
+    read_out,
+    snapshot,
+)
 # from .core import engine
 # from .ai.agents import BaseAgent
 # from .core import osis_run

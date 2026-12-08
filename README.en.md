@@ -532,3 +532,28 @@ To regenerate both the single-file demo and the multi-module project:
 python temp/_merge_demo_gui.py                                                        # -> tests/demo_gui.py
 python src/pyosis/transfer/out_to_python.py temp/xiaoxiangliang.out temp/output_py/xiaoxiangliang
 ```
+
+## Reading models and quantities
+
+No OSIS needed — a command stream (`.out`) is enough:
+
+```python
+from pyosis import read_model, quantities, snapshot, diff_models
+
+model = read_model("bridge.out")          # with a path it only reads the file
+q = quantities(model)                     # spans, girder depth, plate thickness, quantities, stages...
+rows = snapshot(model)                    # [{group, name, value, unit}] for UI and AI
+delta = diff_models("old.out", "new.out") # object-level changes + quantity before/after
+```
+
+Result side:
+
+```python
+from pyosis.result import bridge_stage, collect_results, metrics, concrete_strength
+
+last = bridge_stage(engine.stage.all())
+m = metrics(collect_results(engine, last.name, stage_names=[last.name]))
+fck, ftk = concrete_strength(55)          # JTG 3362-2018 table 3.1.3
+```
+
+API reference and the old/new key mapping: [`docs/model_quantities.md`](docs/model_quantities.md).

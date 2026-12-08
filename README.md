@@ -530,3 +530,28 @@ python tests/demo_gui.py --solve    # 建模 + 求解
 python temp/_merge_demo_gui.py                                                        # 生成 tests/demo_gui.py
 python src/pyosis/transfer/out_to_python.py temp/xiaoxiangliang.out temp/output_py/xiaoxiangliang
 ```
+
+## 读模型与构造量
+
+不开 OSIS、只有一份命令流（`.out`）也能取量：
+
+```python
+from pyosis import read_model, quantities, snapshot, diff_models
+
+model = read_model("bridge.out")          # 传了 path 只读文件，不连 OSIS
+q = quantities(model)                     # 跨径、梁高、板厚、用量、阶段、支座约束……
+rows = snapshot(model)                    # [{group, name, value, unit}]，给界面和 AI 显示
+delta = diff_models("old.out", "new.out") # 对象级增删改 + 构造量前后值
+```
+
+受力结果侧：
+
+```python
+from pyosis.result import bridge_stage, collect_results, metrics, concrete_strength
+
+last = bridge_stage(engine.stage.all())   # 成桥阶段（跳过长期徐变与带分析工况的阶段）
+m = metrics(collect_results(engine, last.name, stage_names=[last.name]))
+fck, ftk = concrete_strength(55)          # JTG 3362-2018 表 3.1.3
+```
+
+接口说明与新旧键名对照表见 [`docs/model_quantities.md`](docs/model_quantities.md)。

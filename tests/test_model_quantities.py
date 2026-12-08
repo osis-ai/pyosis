@@ -1,0 +1,317 @@
+"""读模型 + 构造量离线测试：只用 tests/data 里的 .out，不连 OSIS。
+
+对照 tests/data/cantilever-35+62+35.baseline.json——由 read_model / quantities /
+snapshot 对同一份 .out 生成的基线，改了行为要同步更新基线。
+"""
+from __future__ import annotations
+
+import inspect
+import json
+import math
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+
+from pyosis import Model, diff_models, quantities, read_model, read_out, snapshot  # noqa: E402
+from pyosis.model import fields  # noqa: E402
+from pyosis.result import (  # noqa: E402
+    STRENGTH,
+    bridge_stage,
+    concrete_strength,
+    estimate_self_weight,
+    girder_elements,
+    metrics,
+)
+
+OUT = ROOT / "tests" / "data" / "cantilever-35+62+35.out"
+BASELINE = ROOT / "tests" / "data" / "cantilever-35+62+35.baseline.json"
+
+
+def _baseline() -> dict:
+    return json.loads(BASELINE.read_text(encoding="utf-8"))
+
+
+def _model() -> Model:
+    return read_model(OUT)
+
+
+def _norm(value):
+    """tuple → list，字典键转字符串，便于和 JSON 对照。"""
+    if isinstance(value, (list, tuple)):
+        return [_norm(v) for v in value]
+    if isinstance(value, dict):
+        return {str(k): _norm(v) for k, v in value.items()}
+    return value
+
+
+def _close(a, b, tol: float = 1e-6) -> bool:
+    """数值近似相等（构造量里的浮点比较）。"""
+    return isinstance(a, (int, float)) and abs(a - b) <= tol * max(1.0, abs(b))
+
+
+# ── 读模型 ──────────────────────────────────────────────
+
+def test_model_matches_baseline():
+    assert _norm(_model().to_dict()) == _baseline()["model"]
+
+
+def test_section_sides_follow_command_order():
+    """命令流里左悬臂参数在对称标志之前，右悬臂在之后。"""
+    s = _model().sections[1]
+    assert s["raw"]["bc_l"] == 2.15 and s["bc_l"] == 2.15
+    assert s["raw"]["symmetry"] == 1
+    assert s["raw"]["bc_r"] == 2.875 and s["bc_r"] == 2.875
+    assert s["bs"] == 0.5
+    assert s["cells"] == [3.475, 4.5]
+
+
+def test_stage_keeps_deactivation():
+    m = _model()
+    stage4 = m.stages[4]
+    off = [c["name"] for c in stage4["loadcases"] if not c["activated"]]
+    assert off, "施工阶段里的钝化工况应当保留"
+
+
+# ── 字段名来自 pyosis 方法 ──────────────────────────────
+
+def test_field_names_come_from_pyosis_methods():
+    """读模型用的字段名必须就是 pyosis 管理层方法的形参名。"""
+    for command, values in (
+        ("Node", ["1", "0.12", "0", "0"]),
+        ("Section", ["1", "跨中", "CONVENTIONALBOX", "2.6"]),
+        ("Element", ["1", "BEAM3D", "1", "2", "1", "3", "3"]),
+        ("Load", ["GRAVITY", "自重", "0", "0", "-1.04"]),
+        ("Load", ["LINE", "铺装", "1", "1", "0"] + ["0"] * 18),
+        ("TdProp", ["p", "IN", "6", "1", "GBT5224_2014", "15.2", "17", "0.09",
+                    "0.17", "0.0015", "0.006", "0.006", "1.0", "0.3"]),
+        ("Boundary", ["2", "GENERAL", "", "0", "1", "1", "0", "0", "1", "0"]),
+        ("StgLc", ["1", "1", "1", "", "自重"]),
+    ):
+        names = fields.resolve(command, values)
+        assert names, command
+        assert len(names) == len(values), (command, names)
+        route = fields.method(command, values)
+        params = set(inspect.signature(getattr(route.cls, route.method)).parameters)
+        params |= set(inspect.signature(getattr(route.cls, route.entry)).parameters)
+        assert set(names) <= params | {route.key}, (command, route, names)
+
+
+def test_section_variant_resolution():
+    assert fields.resolve("Section", ["1", "x", "CONVENTIONALBOX", "2.6"])[:4] == [
+        "no", "name", "type", "h",
+    ]
+    assert fields.resolve("Section", ["1", "x", "TGIRDER", "Middle", "2.5"])[:5] == [
+        "no", "name", "type", "girder_pos", "h",
+    ]
+    assert fields.resolve("Load", ["PST", "预", "F0-1", "BOTH", "ST", "1", "1", "0"])[-1] == (
+        "n_grout_after"
+    )
+    # 单端张拉没有压浆字段，命令流少一列
+    assert fields.resolve("Load", ["PST", "预", "F0-1", "BEG", "ST", "1", "0"])[-1] == "end"
+    # 型钢截面按命令流的 UseCatalog 字段选手动 / 选型方法
+    assert fields.resolve("Section", ["1", "S", "STEELL", "0", "0.1", "0.1", "0.016", "0.016"]) == [
+        "no", "name", "type", "use_catalog", "h", "b", "tw", "tf",
+    ]
+    assert fields.resolve("Section", ["1", "S", "STEELL", "1", "GB_YB", "L20"]) == [
+        "no", "name", "type", "use_catalog", "code", "designation",
+    ]
+
+
+def test_reader_reads_named_fields_not_positions():
+    """把命令流里左右悬臂对调，读出来的左右也要跟着对调。"""
+    text = (
+        "Sec,1,跨中,CONVENTIONALBOX,2.6,6.375,6.375,4.225,4.225,0.5,0.26,0.25,0.5,0.5,"
+        "2,3.475,4.5,5.05,5.05,"
+        + ",".join(["0"] * 14)
+        + ",2.15,0.2,0,0.54,0.54,1,2.875,0.2,1.325,0.7,0.4,Integral,0,0,0,0,0,0,0;\n"
+    )
+    model = read_out(text)
+    sec = model.sections[1]
+    assert (sec["bc_l"], sec["tc_l"]) == (2.15, 0.2)
+    assert (sec["bc_r"], sec["tc_r"]) == (2.875, 0.2)
+    swapped = text.replace(",2.15,0.2,0,0.54,0.54,1,2.875,0.2,", ",2.875,0.2,0,0.54,0.54,1,2.15,0.2,")
+    sec2 = read_out(swapped).sections[1]
+    assert (sec2["bc_l"], sec2["bc_r"]) == (2.875, 2.15)
+
+
+def test_group_ops_follow_command_semantics():
+    text = "\n".join(
+        [
+            "N,1,0,0,0;",
+            "N,2,1,0,0;",
+            "Ele,1,BEAM3D,1,2,1,1,1;",
+            "EleGrp,g,c;",
+            "EleGrp,g,a,1;",
+            "EleGrp,g,a,*;",
+            "EleGrp,g,r,1;",
+            "EleGrp,g,s,1;",
+            "EleGrp,g,aa;",
+            "EleGrp,g,ra;",
+            "EleGrp,g,a,1;",
+            "EleGrp,g,m,新组名;",
+            "BdGrp,b,c;",
+            "BdGrp,b,a,1;",
+        ]
+    )
+    model = read_out(text)
+    assert model.element_groups == {"新组名": [1]}
+    assert model.boundary_groups == {"b": [1]}
+
+
+def test_component_thickness_op_r_removes():
+    text = "\n".join(
+        ["Ele,1,BEAM3D,1,2,1,1,1;", "AsgnCompThk,0.5,a,1;", "AsgnCompThk,0.6,r,1;"]
+    )
+    assert read_out(text).component_thickness == {}
+
+
+# ── 构造量 ──────────────────────────────────────────────
+
+def test_quantities_match_baseline():
+    assert _norm(quantities(_model())) == _baseline()["quantities"]
+
+
+def test_load_targets():
+    q = quantities(_model())
+    targets = q["load_targets"]
+    assert targets["0号块单元自重"] == []  # 自重没有作用对象
+    line = [t for t in targets["铺装右"] if t[0] == "LINE"]
+    assert line and all(isinstance(no, int) for _, no in line)
+    assert [t for t in targets["正温度梯度"] if t[0] == "GTEMP"]
+
+
+def test_snapshot_matches_baseline():
+    assert snapshot(_model()) == _baseline()["snapshot"]
+
+
+def test_derived_measurements_present():
+    q = quantities(_model())
+    assert q["deck_width"] == 12.75
+    assert q["cantilever_width"] == 2.15
+    assert q["plate_clear_span"] == 4.5
+    assert _close(q["web_clear_h"], 2.09)
+    assert q["n_webs"] == 3
+    assert q["support_constraints"]["rank"] == 6
+    assert q["self_weight_factor"] == 1.04
+    assert _close(q["guardrail_line_kn_m"], 13.0)
+    assert _close(q["pavement_load_kn_m2"], 19.0 / 12.75)
+    assert q["two_end_tension_ratio"] == 1.0
+    assert q["has_vertical_tendon"] is True
+    assert q["height_exponent"] is not None
+    assert len(q["tw_taper_runs"]) > 0
+    assert q["stirrups"] and all("diameter_mm" in row for row in q["stirrups"])
+    assert q["tendon_geometry"]
+    assert len(q["stage_durations"]) == q["stage_count"]
+    assert q["activation_ages"]
+    assert q["gradient_temperature"][0]["T1"] == 14.0
+
+
+# ── 比较 ────────────────────────────────────────────────
+
+def test_diff_models_identical_is_empty():
+    m = _model()
+    d = diff_models(m, m)
+    assert d["quantities"] == []
+    assert all(
+        not part["added"] and not part["removed"] and not part["modified"]
+        for part in d["objects"].values()
+    )
+
+
+def test_diff_models_reports_changes():
+    m = _model()
+    b = _model()
+    b.nodes[1] = (0.5, 0.0, 0.0)
+    b.sections[1]["h"] = 2.8
+    b.materials.pop(6)
+    b.element_groups.pop(next(iter(b.element_groups)))
+    d = diff_models(m, b)
+    nodes = d["objects"]["nodes"]
+    assert [x["key"] for x in nodes["modified"]] == [1]
+    assert nodes["modified"][0]["field"] == "[0]"
+    assert nodes["modified"][0]["before"] == 0.12
+    assert nodes["modified"][0]["after"] == 0.5
+    assert [x["key"] for x in d["objects"]["sections"]["modified"]] == [1]
+    assert [x["key"] for x in d["objects"]["materials"]["removed"]] == [6]
+    assert d["objects"]["element_groups"]["removed"]
+    names = {(row["group"], row["name"]) for row in d["quantities"]}
+    assert ("用量经济", "平均截面面积") in names
+    assert ("截面尺寸", "梁高曲线指数") in names
+
+
+def test_diff_models_accepts_paths():
+    d = diff_models(OUT, OUT)
+    assert d["quantities"] == []
+
+
+# ── 受力结果工具 ────────────────────────────────────────
+
+def test_concrete_strength_table():
+    assert concrete_strength(55) == (35.5, 2.74)
+    assert concrete_strength("C50") == (32.4, 2.65)
+    assert concrete_strength(15) == (None, None)
+    assert concrete_strength(None) == (None, None)
+    assert STRENGTH[30] == (20.1, 2.01)
+
+
+def test_girder_elements_by_geometry():
+    nodes = [[1, 0, 0, 0], [2, 10, 0, 0], [3, 10, 0, -8]]
+    elements = [[1, 1, 2], [2, 2, 3]]
+    girder, nodes_of_girder = girder_elements(nodes, elements)
+    assert girder == {1}
+    assert nodes_of_girder == {1, 2}
+
+
+def test_bridge_stage_skips_long_term_and_analysis_stages():
+    stages = [
+        {"no": 1, "name": "CS1", "duration": 28.0, "analyses": []},
+        {"no": 2, "name": "CS2", "duration": 8.0, "analyses": []},
+        {"no": 3, "name": "CS3_运营", "duration": 3650.0, "analyses": []},
+        {"no": 4, "name": "CS4", "duration": 0.0, "analyses": [{"type": "LIVE"}]},
+    ]
+    assert bridge_stage(stages)["name"] == "CS2"
+
+
+def test_metrics_from_result_rows():
+    data = {
+        "last": "CS2",
+        "nodes": [[1, 0, 0, 0], [2, 20, 0, 0], [3, 40, 0, 0]],
+        "elements": [[1, 1, 2], [2, 2, 3]],
+        "support_reaction": [
+            {"loadCase": "_合计_CS2", "no": 1, "fz": 5.0e6},
+            {"loadCase": "_合计_CS2", "no": 3, "fz": 5.0e6},
+        ],
+        "element_force": [
+            {"loadCase": "_恒载_CS2", "ele": 1, "node": 2, "my": -4.0e6},
+            {"loadCase": "_合计_CS2", "ele": 1, "node": 2, "my": -1.0e6},
+        ],
+        "displacement": [{"loadCase": "_恒载_CS2", "no": 2, "uz": -0.02}],
+        "element_stress": [
+            {"loadCase": "_合计_CS2", "ele": 1, "point": "Max", "sxComp": -2.0e6},
+            {"loadCase": "_合计_CS2", "ele": 1, "point": "Min", "sxComp": -9.0e6},
+        ],
+        "long_stress": [],
+        "weight": 9.0e6,
+    }
+    m = metrics(data)
+    assert math.isclose(m["reaction_sum"], 10000.0)
+    assert m["span"] == 40.0
+    assert math.isclose(m["deflection"], 20.0)
+    assert math.isclose(m["weight_ratio"], m["reaction_sum"] / 9000.0)
+    assert m["balance_ele"] == 1
+    assert math.isclose(m["m_dead"], -4000.0)
+    assert math.isclose(m["m_ps"], 3000.0)
+    assert math.isclose(m["balance"], 0.75)
+    assert math.isclose(m["final_max"], -2.0)
+    assert math.isclose(m["final_min"], -9.0)
+
+
+def test_estimate_self_weight():
+    m = _model()
+    q = quantities(m)
+    weight = estimate_self_weight(m)
+    assert weight > 0
+    expected = q["section_area_avg"] * q["total_length"] * 26.0
+    assert math.isclose(weight, expected, rel_tol=0.05), (weight, expected)
