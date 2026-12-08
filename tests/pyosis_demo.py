@@ -6,7 +6,7 @@ boundary/loadcase/analysis/stage)的代码全部内嵌在一个文件里,无需�
 
 用法:
     1) 安装 pyosis: pip install osis-python
-    2) 准备 OSIS 求解器安装目录(如 D:\\OSIS_Solver\\Rbin64,带 osisSdk.dll)
+    2) 准备 OSIS 求解器运行目录(如 D:\\OSIS_Solver\\Rbin64,带 osis-headless.exe 与 config/)
     3) python pyosis_demo.py
 
 运行结束后在 <仓库根>/temp/demo_output/ 下生成:
@@ -25,7 +25,7 @@ from pyosis.core.engine import OSISEngine
 from pyosis.core.solver import OSISSolver
 
 # ===== 1. 启动 solver + 建工程 =====
-# OSIS 安装目录(含 osisSdk.dll)。正反斜杠都行,Windows LoadLibrary 都接受。
+# OSIS 运行目录(含 osis-headless.exe 与 config/)。
 # 可用环境变量 OSIS_INSTALL 覆盖,便于在不同机器上直接跑。
 OSIS_INSTALL = os.environ.get("OSIS_INSTALL", "D:/OSIS 5/bin64")
 
@@ -435,6 +435,7 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+    solver.stop()
     print(f"\n== 工程 {PROJ_PATH} ==", flush=True)
     print("== CSV 结果 temp/demo_output/proj/test/Temperary/*.csv (UTF-8-BOM,Excel/记事本直开) ==", flush=True)
     print("ALL OK", flush=True)

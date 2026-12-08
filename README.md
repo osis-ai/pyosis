@@ -25,7 +25,7 @@ pip install osis-python -i https://pypi.org/simple
 - OSIS >= 5.1（转换器和运行时同时兼容 `N`/`Ele`/`Sec` 等缩写命令名）
 - Python >= 3.8
 - pandas（结果导出）
-- **仅求解器模式（solver-only）** 额外需要含 `osisSdk.dll` 的求解器安装目录（例如 `D:\OSIS_Solver\Rbin64`）
+- **仅求解器模式（solver-only）** 额外需要含 `osis-headless.exe` 与 `config/` 的求解器运行目录（例如 `D:\OSIS_Solver\Rbin64`）
 
 > `osis_init` 需要许可文件 `osis.lic`（HMAC 签名）才能启动。查找顺序：环境变量 `OSIS_LICENSE_FILE` → `%ProgramData%\OSIS\osis.lic` → 安装目录下的 `osis.lic`。许可向 OSIS 供应方获取。
 
@@ -71,29 +71,31 @@ df = engine.result.node_displacement("自重")
 
 ### 无头模式（仅求解器）
 
-**不打开 GUI** 直接驱动求解器（无头批量计算、CI、服务端自动化）时，用 `OSISSolver` 通过 ctypes 加载求解器 DLL 并起 HTTP 服务：
+**不打开 GUI** 直接驱动求解器（无头批量计算、CI、服务端自动化）时，`OSISSolver` 拉起 `osis-headless.exe` 子进程并等它打印 `PORT=`：
 
 ```python
 from pyosis.core.solver import OSISSolver
 from pyosis.core.engine import OSISEngine
 
-# 加载 <安装目录>/osisSdk.dll 并启动 HTTP 服务（默认端口 18080）
-solver = OSISSolver(osis_install_path=r"D:\OSIS_Solver\Rbin64")
-engine = OSISEngine.from_solver(solver)
+# 拉起 <运行目录>/osis-headless.exe 并启动 HTTP 服务（默认端口 18080）
+with OSISSolver(osis_install_path=r"D:\OSIS_Solver\Rbin64") as solver:
+    engine = OSISEngine.from_solver(solver)
 
-# 建工程（类型 101 = 通用桥梁分析），之后照常建模
-engine.project.create(101, r"D:\work\my_bridge\my_bridge.sis")
-engine.control.set_gravity_acceleration(9.8066)
-# ... 截面 / 材料 / 节点 / 单元 ...
-engine.solve()
+    # 建工程（类型 101 = 通用桥梁分析），之后照常建模
+    engine.project.create(101, r"D:\work\my_bridge\my_bridge.sis")
+    engine.control.set_gravity_acceleration(9.8066)
+    # ... 截面 / 材料 / 节点 / 单元 ...
+    engine.solve()
 ```
 
 注意事项：
 
-- `osis_install_path` 必须是含 `osisSdk.dll`（及其依赖 DLL）的目录。
-- `port=0` 时由系统随机分配端口并回写到 `solver.port`。
+- `osis_install_path` 必须是含 `osis-headless.exe` 与 `config/` 的目录（SDK 包的 `runtime/`，或安装目录下的 `Rbin64`）。
+- 不要用 ctypes 在 Python 进程里加载 `osisSdk.dll`：SDK 要求宿主在 `osis_init` 所在线程循环调用 `osis_poll()`，进程内加载时没人轮询，每条建模请求会等满 30 秒后返回 503。
+- `port=0` 时由系统随机分配端口，实际端口从宿主的 `PORT=` 回写到 `solver.port`。
+- 宿主进程随 `stop()`（或 `with` 退出、Python 正常退出）结束。
 - 求解器必须先有工程才能执行建模命令：先 `engine.project.create()` / `open()`。
-- 崩溃时 dmp 文件写入 `<安装目录>\Error\dmp\`。
+- 崩溃时 dmp 文件写入 `<运行目录>\Error\dmp\`。
 
 ### 其他入口
 

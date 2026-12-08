@@ -185,6 +185,7 @@ check("7. /GetProjectDirectory data.path", t7)
 check("8. 整数编码 → 名字", t8)
 check("8b. 约束 7 位 → dict", t8b)
 
+solver.stop()
 print(f"\n===== {len(PASS)} PASS / {len(FAIL)} FAIL =====")
 for n, e in FAIL:
     print(f"  FAIL: {n}: {e[:160]}")

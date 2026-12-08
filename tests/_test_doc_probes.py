@@ -1,6 +1,6 @@
 """端到端核对:把《OSIS 命令帮助文档 v5.0》对齐后的争议点与新命令打到真引擎。
 
-与 tests/_test_new_endpoints.py 同一套引导(osisSdk.dll + 随机端口)。
+与 tests/_test_new_endpoints.py 同一套引导(OSISSolver 拉起 osis-headless.exe + 随机端口)。
 覆盖 memory osis-help-doc-sync-state 里的 4 个待核对项:
 - LiveAnalInc 桥型拼写 AUX/BRIDGE_TYPE_CUSTOM vs 旧拼写 AUS/CUSTOM
 - Element BEAM3D YTrans=4 是否合法
@@ -130,5 +130,6 @@ probe("SeastAnalInc CURR", "SeastAnalInc,S1,s,CURR,1,-3.0,1,AUTO,5.0,CN,1,0.5,0.
 print("\n== 6. 保存(留档) ==", flush=True)
 check("project.save", lambda: engine.project.save(PROJ_PATH))
 
+solver.stop()
 print(f"\n==== 通过 {len(PASS)} / 失败 {len(FAIL)} ====")
 print("失败项: " + (", ".join(FAIL) if FAIL else "无"))

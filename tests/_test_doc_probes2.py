@@ -127,5 +127,6 @@ try:
 except Exception as e:
     print(f"  [FAIL] project.save: {e}", flush=True)
 
+solver.stop()
 print(f"\n==== 通过 {len(PASS)} / 失败 {len(FAIL)} ====")
 print("失败项: " + (", ".join(FAIL) if FAIL else "无"))

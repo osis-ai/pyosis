@@ -5,33 +5,79 @@
     from pyosis.core.solver import OSISSolver
     from pyosis.core.engine import OSISEngine
 
-    solver = OSISSolver(osis_install_path=r"D:\\OSIS_Solver")
-    engine = OSISEngine.from_solver(solver)
-    engine.run("Acel,9.8")
+    with OSISSolver(osis_install_path=r"D:\\OSIS_Solver\\Rbin64") as solver:
+        engine = OSISEngine.from_solver(solver)
+        engine.run("Acel,9.8")
+
+无头宿主是独立进程 ``osis-headless.exe``，不在本进程里 ctypes 加载
+``osisSdk.dll``。SDK 把触碰模型的请求投递给调用 ``osis_init`` 的线程执行，
+只有 ``osis_poll()`` 会消费该队列；进程内加载时调用线程正阻塞在 HTTP 请求
+里，没人轮询，请求等满 30s 后由 SDK 回 503。无头宿主自带轮询循环。
 """
 
 from __future__ import annotations
 
-import ctypes
+import atexit
 import os
+import subprocess
+import sys
+import threading
 import time
+from collections import deque
+from typing import BinaryIO, Deque
+
+
+_HEADLESS_EXE = "osis-headless.exe"
+_PORT_LINE_PREFIX = "PORT="
+_DEFAULT_TIMEOUT = 30.0
+
+
+def _decode(raw: bytes) -> str:
+    """宿主输出按 UTF-8 解码,否则退回 Windows ANSI 代码页。
+
+    源码中的中文窄字符串按 MSVC 的执行字符集写入,不同构建下可能是 UTF-8
+    或 GBK;两种都兜住,只影响错误信息的可读性。
+    """
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        if sys.platform == "win32":
+            # mbcs 即当前代码页;个别字节解不开时用替换字符,不影响流程。
+            return raw.decode("mbcs", "replace")
+        return raw.decode("utf-8", "replace")
+
+
+def _terminate(proc: subprocess.Popen) -> None:
+    """结束宿主进程:先 terminate,不退再 kill。可重复调用。"""
+    if proc.poll() is not None:
+        return
+    try:
+        proc.terminate()
+        proc.wait(timeout=8)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait(timeout=4)
+    except OSError:
+        pass
 
 
 class OSISSolver:
     """OSIS solver 实例的配置 + 启动入口。
 
     Args:
-        osis_install_path: OSIS 安装根目录,根目录下需有 osisSdk.dll(及其依赖 PySolver.dll)。
-        port: HTTP server 端口;<=0 由系统随机分配(bind :0),实际端口
-            回写 self.port;默认 18080。指定端口被占会失败。
+        osis_install_path: 运行时根目录,需含 ``osis-headless.exe`` 与 ``config/``
+            （SDK 包里的 ``runtime/``，或安装目录下的 ``Rbin64``）。相对路径按
+            当前工作目录解析为绝对路径。
+        port: HTTP server 端口;<=0 由系统随机分配，实际端口以宿主打印的
+            ``PORT=`` 为准并回写 self.port;默认 18080。指定端口被占会失败。
         host: 监听地址,默认 127.0.0.1。
 
     Raises:
-        FileNotFoundError: osisSdk.dll 不在指定位置。
-        RuntimeError: DLL 加载失败、osis_init/osis_start_http 失败、端口被占,或 server 启动超时。
+        FileNotFoundError: osis-headless.exe 不在指定位置。
+        RuntimeError: 进程启动失败、许可校验失败导致宿主退出,或 30s 内未收到 PORT=。
 
-    许可: osis_init 需要 osis.lic(HMAC 签名),搜索顺序为环境变量
-    ``OSIS_LICENSE_FILE`` → ``%ProgramData%\\OSIS\\osis.lic`` → 安装目录下 osis.lic。
+    许可: 宿主按环境变量 ``OSIS_LICENSE_FILE`` → ``%ProgramData%\\OSIS\\osis.lic``
+    → 安装目录下 osis.lic 的顺序查找,本类不做任何许可注入。
     """
 
     def __init__(
@@ -40,15 +86,22 @@ class OSISSolver:
         port: int = 18080,
         host: str = "127.0.0.1",
     ) -> None:
-        self._install_path = osis_install_path
+        self._install_path = os.path.abspath(osis_install_path)
+        self._requested_port = port
         self._port = port
         self._host = host
-        self._lib: ctypes.CDLL | None = None
-        self._started = False
+        self._proc: subprocess.Popen | None = None
+        self._readers: list[threading.Thread] = []
+        self._stdout: Deque[str] = deque(maxlen=200)
+        self._stderr: Deque[str] = deque(maxlen=200)
+        self._output_lock = threading.Lock()
+        self._port_seen = threading.Event()
+        self._announced_port = 0
         self.start()
 
     @property
     def port(self) -> int:
+        """宿主实际监听的端口(port<=0 时由系统分配)。"""
         return self._port
 
     @property
@@ -61,132 +114,157 @@ class OSISSolver:
 
     @property
     def started(self) -> bool:
-        return self._started
+        """宿主进程是否仍在运行。"""
+        proc = self._proc
+        return proc is not None and proc.poll() is None
 
     @property
     def install_path(self) -> str:
         return self._install_path
 
     def start(self) -> "OSISSolver":
-        """ctypes 加载 osisSdk.dll 并启动 HTTP server。幂等。__init__ 已自动调用。
-
-        入口是 osisSdk 的 C API：osis_init 建工程组 + 许可校验，
-        osis_start_http 起 HTTP server 并返回实际端口。
+        """拉起 ``osis-headless.exe`` 并等待它打印 PORT=。幂等。__init__ 已自动调用。
 
         Raises:
-            FileNotFoundError: <install>/osisSdk.dll 不存在。
-            RuntimeError: DLL 加载 / osis_init / osis_start_http 失败,或 server 在 15s 内未响应。
+            FileNotFoundError: <install>/osis-headless.exe 不存在。
+            RuntimeError: 进程启动失败,或 30s 内未收到 PORT=。
         """
-        if self._started:
+        if self.started:
             return self
 
-        path = os.path.join(self._install_path, "osisSdk.dll")
-        if not os.path.isfile(path):
+        exe = os.path.join(self._install_path, _HEADLESS_EXE)
+        if not os.path.isfile(exe):
             raise FileNotFoundError(
-                f"OSISSolver: 找不到 {path}。"
-                f"请确认 osisSdk.dll（及其依赖 PySolver.dll）已编译并放到 {self._install_path}\\ 下。"
+                f"OSISSolver: 找不到 {exe}。"
+                f"请把 osis_install_path 指到含 osis-headless.exe 与 config/ 的运行时目录"
+                f"（SDK 包的 runtime/，或安装目录下的 Rbin64）。"
             )
 
-        self._add_dll_search_dir(os.path.dirname(path))
+        # port<=0 一律传 0 交给系统分配,实际端口从宿主的 PORT= 读取。
+        cmd = [
+            exe,
+            "--runtime",
+            self._install_path,
+            "--host",
+            self._host,
+            "--port",
+            str(self._requested_port if self._requested_port > 0 else 0),
+        ]
+        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
+        try:
+            proc = subprocess.Popen(
+                cmd,
+                cwd=self._install_path,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                creationflags=creationflags,
+            )
+        except OSError as e:
+            raise RuntimeError(f"OSISSolver: 启动 {exe} 失败: {e}") from e
+
+        with self._output_lock:
+            self._stdout.clear()
+            self._stderr.clear()
+        self._port_seen.clear()
+        self._announced_port = 0
+        self._port = self._requested_port
+        self._proc = proc
+        # stdout/stderr 都单独抽干:stdout 里找 PORT=,stderr 留作失败诊断;
+        # 两路管道都不读会被子进程写满而卡死。
+        self._readers = [
+            threading.Thread(
+                target=self._pump,
+                args=(proc.stdout, self._stdout, True),
+                daemon=True,
+                name="pyosis-solver-stdout",
+            ),
+            threading.Thread(
+                target=self._pump,
+                args=(proc.stderr, self._stderr, False),
+                daemon=True,
+                name="pyosis-solver-stderr",
+            ),
+        ]
+        for reader in self._readers:
+            reader.start()
+        # 调用方忘记 stop() 时,解释器正常退出也要收掉宿主,避免残留进程占端口。
+        atexit.register(_terminate, proc)
 
         try:
-            # Debug 构建的依赖(如 HPDI.OSIS.IO 的 DebugWnd)会在 DLL 静态初始化里
-            # AllocConsole + freopen 劫持 stdio——python 宿主的输出被抢走、
-            # 解释器退出码变 120。加载前 dup 一份标准流,加载完立刻恢复。
-            saved_out = os.dup(1)
-            saved_err = os.dup(2)
-            try:
-                lib = ctypes.CDLL(path)
-            finally:
-                os.dup2(saved_out, 1)
-                os.dup2(saved_err, 2)
-                os.close(saved_out)
-                os.close(saved_err)
-        except OSError as e:
-            raise RuntimeError(f"OSISSolver: 加载 {path} 失败: {e}")
-
-        # osis_init(runtime_dir)：建工程组 + 许可校验 + 注册 SDK 自己的 HTTP 路由。
-        # runtime_dir = 含 config/ 的安装根目录（与 osisSdk 语义一致）。
-        init = lib.osis_init
-        init.restype = ctypes.c_int
-        init.argtypes = [ctypes.c_char_p]
-        if init(self._install_path.encode("utf-8")) != 0:
-            raise RuntimeError(f"OSISSolver: osis_init 失败: {self._last_error(lib)}")
-
-        start = lib.osis_start_http
-        start.restype = ctypes.c_int
-        start.argtypes = [ctypes.c_char_p, ctypes.c_int]
-        actual_port = start(self._host.encode("utf-8"), self._port)
-        if actual_port < 0:
-            raise RuntimeError(f"OSISSolver: osis_start_http 失败: {self._last_error(lib)}")
-
-        self._lib = lib
-        self._started = True
-        # port<=0(随机分配)时 osis_start_http 返回系统分配的实际端口,回写,
-        # self.url / engine 连接才指向正确地址
-        if actual_port > 0:
-            self._port = actual_port
-        self._wait_ready()
+            self._port = self._wait_port(proc)
+        except Exception:
+            self.stop()
+            raise
         return self
 
-    @staticmethod
-    def _last_error(lib) -> str:
-        """读 osisSdk 的 osis_last_error(buf, n) 取最近一次错误文本。"""
-        fn = getattr(lib, "osis_last_error", None)
-        if fn is None:
-            return "(osis_last_error 不可用)"
-        buf = ctypes.create_string_buffer(1024)
-        fn.restype = ctypes.c_int
-        fn.argtypes = [ctypes.c_char_p, ctypes.c_int]
-        fn(buf, len(buf))
-        return buf.value.decode("utf-8", "replace")
-
     def stop(self) -> None:
-        """best-effort 停止。
+        """结束宿主进程;HTTP 随即不再监听。幂等。"""
+        proc, self._proc = self._proc, None
+        if proc is not None:
+            _terminate(proc)
+        for reader in self._readers:
+            reader.join(timeout=2.0)
+        self._readers = []
 
-        Windows 上 ctypes 加载的 DLL 无法干净 unload,server 实际随 Python
-        进程退出才停。本方法只清掉内部状态。
-        """
-        self._started = False
-        self._lib = None
+    def _pump(self, stream: BinaryIO | None, sink: Deque[str], watch_port: bool) -> None:
+        """后台读取一路宿主输出,收进 sink;watch_port 时解析 PORT= 行。"""
+        if stream is None:
+            return
+        try:
+            for raw in iter(stream.readline, b""):
+                line = _decode(raw).rstrip("\r\n")
+                with self._output_lock:
+                    sink.append(line)
+                if watch_port and line.startswith(_PORT_LINE_PREFIX):
+                    try:
+                        port = int(line[len(_PORT_LINE_PREFIX):].strip())
+                    except ValueError:
+                        continue
+                    if port > 0:
+                        self._announced_port = port
+                        self._port_seen.set()
+        except (OSError, ValueError):
+            # stop() 关管道时读取线程会抛错,属于正常收尾路径。
+            pass
 
-    def _wait_ready(self, timeout: float = 15.0) -> None:
-        """轮询 POST /health 直到 server 响应。
+    def _wait_port(self, proc: subprocess.Popen, timeout: float = _DEFAULT_TIMEOUT) -> int:
+        """等宿主打出 ``PORT=<n>``;宿主提前退出(如许可失败)时带输出报错。"""
+        deadline = time.monotonic() + timeout
+        while True:
+            if self._port_seen.wait(0.1):
+                rc = proc.poll()
+                if rc is None:
+                    return self._announced_port
+                raise RuntimeError(
+                    f"OSISSolver: osis-headless 打印 PORT= 后退出,退出码 {rc}"
+                    f"\n{self._captured_output()}"
+                )
+            rc = proc.poll()
+            if rc is not None:
+                # 让读取线程把残留输出收完,错误信息里才带得上宿主自己的报错。
+                for reader in self._readers:
+                    reader.join(timeout=1.0)
+                raise RuntimeError(
+                    f"OSISSolver: osis-headless 退出,退出码 {rc}"
+                    f"\n{self._captured_output()}"
+                )
+            if time.monotonic() >= deadline:
+                raise RuntimeError(
+                    f"OSISSolver: {timeout}s 内未收到 PORT="
+                    f"\n{self._captured_output()}"
+                )
 
-        服务端所有路由都用 POST(GET 永远 404);/health 是专用存活探测,
-        不依赖工程状态,固定 200 + {"success":true}。
-        走 trust_env=False 的独立 session——目标是本机 loopback,不应被
-        HTTP_PROXY 等系统代理劫走。
-        """
-        import requests
-        deadline = time.time() + timeout
-        last_err: Exception | None = None
-        session = requests.Session()
-        session.trust_env = False
-        while time.time() < deadline:
-            try:
-                r = session.post(f"{self.url}/health", json={}, timeout=1.0)
-                if r.ok:
-                    return
-            except Exception as e:
-                last_err = e
-            time.sleep(0.2)
-        raise RuntimeError(
-            f"OSISSolver: server 在 {timeout}s 内未就绪于 {self.url}"
-            + (f" (last error: {last_err})" if last_err else "")
-        )
-
-    @staticmethod
-    def _add_dll_search_dir(directory: str) -> None:
-        """把 directory 加进 DLL 搜索路径(Windows + Linux 兼容)。"""
-        if hasattr(os, "add_dll_directory"):
-            try:
-                os.add_dll_directory(directory)
-            except OSError:
-                pass
-        cur = os.environ.get("PATH", "")
-        if directory not in cur.split(os.pathsep):
-            os.environ["PATH"] = directory + os.pathsep + cur
+    def _captured_output(self) -> str:
+        with self._output_lock:
+            out = list(self._stdout)
+            err = list(self._stderr)
+        parts = []
+        if out:
+            parts.append("stdout:\n" + "\n".join(out))
+        if err:
+            parts.append("stderr:\n" + "\n".join(err))
+        return "\n".join(parts) if parts else "(宿主无输出)"
 
     def __enter__(self) -> "OSISSolver":
         return self
@@ -195,5 +273,5 @@ class OSISSolver:
         self.stop()
 
     def __repr__(self) -> str:
-        state = "started" if self._started else "not-started"
+        state = "started" if self.started else "not-started"
         return f"OSISSolver({self._install_path!r}, {self.url}, {state})"

@@ -25,7 +25,7 @@ pip install osis-python -i https://pypi.org/simple
 - OSIS >= 5.1 (short-form command names like `N`/`Ele`/`Sec` are accepted by both the converter and runtime)
 - Python >= 3.8
 - pandas (result export)
-- **Solver-only mode** additionally requires the solver distribution that ships `osisSdk.dll` (e.g. `D:\OSIS_Solver\Rbin64`)
+- **Solver-only mode** additionally requires the solver runtime directory that ships `osis-headless.exe` and `config/` (e.g. `D:\OSIS_Solver\Rbin64`)
 
 > `osis_init` needs a license file (`osis.lic`, HMAC-signed) before anything runs. Search order: the `OSIS_LICENSE_FILE` environment variable, then `%ProgramData%\OSIS\osis.lic`, then `osis.lic` in the install directory. Obtain one from your OSIS vendor.
 
@@ -71,29 +71,31 @@ df = engine.result.node_displacement("Self-weight")
 
 ### Solver-Only Mode (No GUI)
 
-To drive the solver **without opening the GUI** (headless batch runs, CI, server-side automation), `OSISSolver` loads the solver DLL via ctypes and launches its HTTP server:
+To drive the solver **without opening the GUI** (headless batch runs, CI, server-side automation), `OSISSolver` spawns `osis-headless.exe` as a child process and waits for its `PORT=` line:
 
 ```python
 from pyosis.core.solver import OSISSolver
 from pyosis.core.engine import OSISEngine
 
-# Load <install>/osisSdk.dll and start the HTTP server (default port 18080)
-solver = OSISSolver(osis_install_path=r"D:\OSIS_Solver\Rbin64")
-engine = OSISEngine.from_solver(solver)
+# Spawn <runtime>/osis-headless.exe and start the HTTP server (default port 18080)
+with OSISSolver(osis_install_path=r"D:\OSIS_Solver\Rbin64") as solver:
+    engine = OSISEngine.from_solver(solver)
 
-# Create a project (type 101 = bridge analysis), then build the model as usual
-engine.project.create(101, r"D:\work\my_bridge\my_bridge.sis")
-engine.control.set_gravity_acceleration(9.8066)
-# ... build sections / materials / nodes / elements ...
-engine.solve()
+    # Create a project (type 101 = bridge analysis), then build the model as usual
+    engine.project.create(101, r"D:\work\my_bridge\my_bridge.sis")
+    engine.control.set_gravity_acceleration(9.8066)
+    # ... build sections / materials / nodes / elements ...
+    engine.solve()
 ```
 
 Notes:
 
-- `osis_install_path` must be the directory containing `osisSdk.dll` (and its dependency DLLs).
-- With `port=0` the OS assigns a free port, written back to `solver.port`.
+- `osis_install_path` must be the directory containing `osis-headless.exe` and `config/` (the SDK zip `runtime/`, or `Rbin64` in the install directory).
+- Do not ctypes-load `osisSdk.dll` into the Python process: the SDK requires the host to keep calling `osis_poll()` on the `osis_init` thread. In-process loading leaves that queue unpolled, so every modelling request times out after 30s and returns 503.
+- With `port=0` the OS assigns a free port; the actual port is read back from the host's `PORT=` line into `solver.port`.
+- The host process ends on `stop()` (or `with` exit, or normal Python exit).
 - The solver needs a project to exist before model commands run: call `engine.project.create()` / `open()` first.
-- Crash minidumps are written to `<install>\Error\dmp\`.
+- Crash minidumps are written to `<runtime>\Error\dmp\`.
 
 ### Other Entry Points
 
