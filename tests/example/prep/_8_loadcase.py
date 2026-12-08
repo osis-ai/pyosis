@@ -291,12 +291,12 @@ def build_loadcases(engine: OSISEngine, geo_names: list[str], mat_nos: list[int]
         raise ValueError("create_surface_load 测试需要壳单元，请确认 _6 已 create_shell")
     shell_no = shells[0].no
 
-    user_lc.create_surface_load(
+    user_lc.create_esrfc_load(
         entity=str(shell_no),
-        plane_i="1",
-        s_dir="X",
-        global_i="0",
-        p1i="0", p2i="0", p3i="0", p4i="0",
+        plane="1",
+        direction="X",
+        coord_type="0",
+        p1="0", p2="0", p3="0", p4="0",
     )
      # 删除荷载（LoadCase.delete）
     user_lc.delete("ESRFC", entity=str(shell_no))

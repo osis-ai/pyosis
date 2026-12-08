@@ -209,7 +209,7 @@ def build_sections(engine: OSISEngine, mat_nos: list[int]) -> list[int]:
     # 加劲肋
     si_sec3.add_rib_t("T形加劲肋", 0.1, 0.01, 0.01, 0.01)
     si_sec3.add_rib_u("U形加劲肋", 0.15, 0.08, 0.08, 0.012, 0.004)
-    si_sec3.add_rib_l("L形加劲肋", "LL", 0.15, 0.08, 0.012, 0.004)
+    si_sec3.add_rib_l("LL", "L形加劲肋", 0.15, 0.08, 0.012, 0.004)
     si_sec3.modify_rib("T形加劲肋", "T1形加劲肋")
     si_sec3.delete_rib("U形加劲肋")
 

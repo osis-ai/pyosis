@@ -20,6 +20,7 @@ from ..core.client import osis_client
 from ..core import get_references, raise_if_occupied
 from ..core.basic_manager import BasicManager
 from ..core.batch import batch_state
+from ..core.dispatch import call as dispatch_call
 from .grade import (
     osis_livegrade_highway,
     osis_livegrade_vehicle,
@@ -1065,6 +1066,12 @@ class LaneManager(BasicManager):
         """查询车道被谁引用"""
         return get_references("LiveLane", name=name)
 
+    #: 影响线算法 → 创建方法
+    CREATORS = {
+        "VE": "create_ve",
+        "TCB": "create_tcb",
+    }
+
     def create(
         self,
         name: str,
@@ -1072,16 +1079,12 @@ class LaneManager(BasicManager):
         *args: Any,
         **kwargs: Any,
     ) -> Lane:
-        """创建车道（便捷入口，内部转发到对应 create_* 方法）
-
-        type 路由映射：
-            * "VE"  → create_ve
-            * "TCB" → create_tcb
+        """创建车道（便捷入口，内部按 :attr:`CREATORS` 转发到对应 create_* 方法）
 
         Args:
             name: 车道名称
-            type: 影响线算法
-            *args: 按位置传给对应 create_* 的参数
+            type: 影响线算法，VE / TCB
+            *args: 类型字段之后的命令流字段
             **kwargs: 按关键字传给对应 create_* 的参数
 
         Raises:
@@ -1092,16 +1095,7 @@ class LaneManager(BasicManager):
             >>> live_manager.lane.create("车道1", "VE", 30.0, 1.8, 1, 0, "主梁", 2.5, 0.0)
             >>> live_manager.lane.create("重车道", "TCB", "横梁", 30.0, 1.8, 0, 0, "主梁", 0.0, 0.0)
         """
-        _creator = {
-            "VE":  self.create_ve,
-            "TCB": self.create_tcb,
-        }
-        type_key = type.upper()
-        if type_key not in _creator:
-            raise ValueError(
-                f"未知影响线算法: {type!r}，支持: {', '.join(_creator)}"
-            )
-        return _creator[type_key](name, *args, **kwargs)
+        return dispatch_call(self, self.CREATORS, type, *args, ctx=(name,), **kwargs)
 
     def create_ve(
         self,

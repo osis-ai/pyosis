@@ -21,6 +21,7 @@ from ..core.client import osis_client
 from ..core import get_references, raise_if_occupied
 from ..core.basic_manager import BasicManager
 from ..core.enums import SplineType
+from ..core.dispatch import call as dispatch_call
 from .interface import (
     osis_spline3d_general,
     osis_spline3d_natural,
@@ -152,13 +153,22 @@ class GeometryManager(BasicManager):
         return splines
 
     # ── 增删改 ────────────────────────────────
+
+    #: 样条类型 → 创建方法
+    CREATORS = {
+        "GENERAL": "create_general",
+        "NATURAL": "create_natural",
+        "ARC2D": "create_arc2d",
+        "ARC3D": "create_arc3d",
+    }
+
     def create(self, name: str, type: str, *args: Any, **kwargs: Any) -> Spline:
-        """创建样条曲线（便捷入口，内部转发到对应 create_* 方法）
+        """创建样条曲线（便捷入口，内部按 :attr:`CREATORS` 转发到对应 create_* 方法）
 
         Args:
             name: 曲线名称
             type: 样条类型，"general" / "natural" / "arc2d" / "arc3d"
-            *args: 按位置传给对应 create_* 的参数（通常为 owner, coordinates）
+            *args: 类型字段之后的命令流字段（通常为 owner, coordinates）
             **kwargs: 按关键字传给对应 create_* 的参数
 
         Raises:
@@ -170,18 +180,7 @@ class GeometryManager(BasicManager):
             >>> geometry_manager.create("Lane1", "general", "LIVE", [0, 0, 0, 1, 0, 0, 10, 0, 0, 1, 0, 0])
             >>> geometry_manager.create("T1", "arc3d", owner="TENDON", coordinates=[...])
         """
-        _creator = {
-            "GENERAL": self.create_general,
-            "NATURAL": self.create_natural,
-            "ARC2D": self.create_arc2d,
-            "ARC3D": self.create_arc3d,
-        }
-        type_key = type.upper()
-        if type_key not in _creator:
-            raise ValueError(
-                f"未知样条类型: {type!r}，支持: {', '.join(_creator)}"
-            )
-        return _creator[type_key](name, *args, **kwargs)
+        return dispatch_call(self, self.CREATORS, type, *args, ctx=(name,), **kwargs)
 
     def create_general(
         self,

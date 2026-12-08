@@ -9,7 +9,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Literal, Any
+from typing import Literal, Any, ClassVar
 
 from . import osis_section_numerical
 from ..core import get_references, raise_if_occupied
@@ -128,44 +128,30 @@ from ..core.enums import (
     filling_type_name,
 )
 from ..core.normalize import as_no, as_name
+from ..core.dispatch import Dispatch, WithType, call as dispatch_call, table as dispatch_table
 
-# 型钢截面命令流字段序 → create_shaped_steel_* 形参名
-# 手动输入与数据库选型的字段不同，按 UseCatalog 分别映射
-_SHAPED_STEEL_FIELDS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
-    "STEELL": (("h", "b", "tw", "tf"), ("code", "designation")),
-    "STEELC": (("h", "tw", "b1", "tf1", "b2", "tf2", "r1", "r2"), ("code", "designation")),
-    "STEELI": (("h", "tw", "b1", "tf1", "b2", "tf2", "r1", "r2"), ("code", "designation")),
-    "STEELT": (("h", "b", "tw", "tf"), ("code", "designation")),
-    "STEELBOX": (("h", "b", "tw", "tf1", "c", "tf2"), ("code", "designation")),
-    "STEELCC": (("h", "b", "tw", "r", "d"), ("code", "designation")),
-    "STEELCIRCULARHOLLOW": (("d", "tw"), ("code", "designation")),
-    "STEELZ": (("h", "b", "tw", "r", "d", "th"), ("code", "designation")),
-    "BUDOUBLEANGLE1": (("h", "b", "tf1", "tf2", "c"), ("code", "designation")),
-    "BUDOUBLEANGLE2": (("h", "b", "tf1", "tf2", "c"), ("code", "designation", "c")),
-    "BUDOUBLEC": (("h", "b", "tw", "tf", "c"), ("code", "designation")),
-    "BUDOUBLEH": (
-        ("h1", "b1", "tw1", "tf1", "h2", "b2", "tw2", "tf2"),
-        ("code1", "designation1", "code2", "designation2"),
-    ),
-    "BUDOUBLECWEB1": (("h", "b", "tw", "tf", "bs", "ts"), ("code", "designation", "bs", "ts")),
-    "BUDOUBLECWEB2": (("h", "b", "tw", "tf", "bs", "ts"), ("code", "designation", "bs", "ts")),
-    "BUHWITHPLATES": (("h", "b", "tw", "tf", "c", "ts"), ("code", "designation", "c", "ts")),
+# 型钢截面类型 → 方法名主干；手动/选型两个方法由 create 按命令流的 UseCatalog
+# 字段选择（create_shaped_steel_<主干>_manual / _catalog）。
+_SHAPED_STEEL_TYPES = {
+    "STEELL": "create_shaped_steel_l",
+    "STEELC": "create_shaped_steel_c",
+    "STEELI": "create_shaped_steel_i",
+    "STEELT": "create_shaped_steel_t",
+    "STEELBOX": "create_shaped_steel_box",
+    "STEELCC": "create_shaped_steel_cc",
+    "STEELCIRCULARHOLLOW": "create_shaped_steel_circular_hollow",
+    "STEELZ": "create_shaped_steel_z",
+    "BUDOUBLEANGLE1": "create_shaped_steel_bu_double_angle_1",
+    "BUDOUBLEANGLE2": "create_shaped_steel_bu_double_angle_2",
+    "BUDOUBLEC": "create_shaped_steel_bu_double_c",
+    "BUDOUBLEH": "create_shaped_steel_bu_double_h",
+    "BUDOUBLECWEB1": "create_shaped_steel_bu_double_cweb_1",
+    "BUDOUBLECWEB2": "create_shaped_steel_bu_double_cweb_2",
+    "BUHWITHPLATES": "create_shaped_steel_bu_h_with_plates",
 }
 
-
-def _require(names: tuple[str, ...], **values: Any) -> None:
-    """检查当前分支所需的参数是否齐全。
-
-    Args:
-        names (tuple): 必填参数名。
-        **values: 参数名与取值。
-
-    Raises:
-        ValueError: 有参数缺失时抛出
-    """
-    missing = [n for n in names if values.get(n) is None]
-    if missing:
-        raise ValueError(f"缺少参数: {', '.join(missing)}")
+# 型钢截面的手动/选型字段顺序不再单独维护：create 按命令流的 UseCatalog 字段
+# 选 create_shaped_steel_*_manual / _catalog，形参顺序就是命令流顺序。
 
 
 @dataclass(frozen=False)
@@ -753,13 +739,22 @@ class Section:
         if not ok:
             raise RuntimeError(f"添加截面 {self.no} 扭转箍筋失败: {err}")
 
+    #: 纵向钢筋输入方式 → 添加方法
+    REBAR_L_CREATORS: ClassVar[dict[str, Any]] = {
+        "POINT": "add_rebar_point",
+        "LINEA": "add_rebar_line_a",
+        "LINEB": "add_rebar_line_b",
+        "CIRCLE": "add_rebar_circle",
+    }
+
+    @dispatch_table(REBAR_L_CREATORS)
     def add_rebar_l(
         self,
         rebar_no: int,
         type: Literal["Point", "LineA", "LineB", "Circle"],
         *args: float | str,
     ) -> None:
-        """添加或修改纵向钢筋（按输入方式分发）
+        """添加或修改纵向钢筋（按 :attr:`REBAR_L_CREATORS` 分发）
 
         Args:
             rebar_no: 钢筋编号
@@ -768,28 +763,25 @@ class Section:
                 * LineA  = 直线-垂直方式 A
                 * LineB  = 直线-垂直方式 B
                 * Circle = 圆周输入
-            args: 剩余参数透传给对应子方法
+            args: 类型字段之后的命令流字段，原样透传给对应子方法
         """
-        key = str(type).upper()
-        if key == "POINT":
-            self.add_rebar_point(rebar_no, *args)
-        elif key == "LINEA":
-            self.add_rebar_line_a(rebar_no, *args)
-        elif key == "LINEB":
-            self.add_rebar_line_b(rebar_no, *args)
-        elif key == "CIRCLE":
-            self.add_rebar_circle(rebar_no, *args)
-        else:
-            raise ValueError(
-                f"未知纵向钢筋类型: {type!r}，支持 Point/LineA/LineB/Circle"
-            )
+        dispatch_call(self, self.REBAR_L_CREATORS, type, *args, ctx=(rebar_no,))
 
+    #: 抗剪钢筋类型 → 添加方法
+    REBAR_S_CREATORS: ClassVar[dict[str, Any]] = {
+        "BENTUPREBAR": "add_rebar_s_bent_up",
+        "SHEARSTIRRUP": "add_rebar_s_shear_stirrup",
+        "WEBVERTICALREBAR": "add_rebar_s_web_vertical",
+        "TORSIONALSTIRRUP": "add_rebar_s_torsional_stirrup",
+    }
+
+    @dispatch_table(REBAR_S_CREATORS)
     def add_rebar_s(
         self,
         type: Literal["BentUpRebar", "ShearStirrup", "WebVerticalRebar", "TorsionalStirrup"],
         *args: float,
     ) -> None:
-        """添加或修改抗剪钢筋（按类型分发）
+        """添加或修改抗剪钢筋（按 :attr:`REBAR_S_CREATORS` 分发）
 
         Args:
             type: 钢筋类型（大小写不敏感，兼容 SHEARSTIRRUP 等命令流写法）
@@ -797,22 +789,20 @@ class Section:
                 * ShearStirrup     = 抗剪箍筋
                 * WebVerticalRebar = 腹板竖筋
                 * TorsionalStirrup = 扭转箍筋
-            args: 剩余参数透传给对应子方法
+            args: 类型字段之后的命令流字段，原样透传给对应子方法
         """
-        key = str(type).upper()
-        if key == "BENTUPREBAR":
-            self.add_rebar_s_bent_up(*args)
-        elif key == "SHEARSTIRRUP":
-            self.add_rebar_s_shear_stirrup(*args)
-        elif key == "WEBVERTICALREBAR":
-            self.add_rebar_s_web_vertical(*args)
-        elif key == "TORSIONALSTIRRUP":
-            self.add_rebar_s_torsional_stirrup(*args)
-        else:
-            raise ValueError(
-                f"未知抗剪钢筋类型: {type!r}，支持 BentUpRebar/ShearStirrup/WebVerticalRebar/TorsionalStirrup"
-            )
+        dispatch_call(self, self.REBAR_S_CREATORS, type, *args)
 
+    #: 加劲肋类型 → 添加方法；LL / LR 共用 add_rib_l，类型字段原样传下去
+    RIB_CREATORS: ClassVar[dict[str, Any]] = {
+        "FLAT": "add_rib_flat",
+        "T": "add_rib_t",
+        "U": "add_rib_u",
+        "LL": WithType("add_rib_l"),
+        "LR": WithType("add_rib_l"),
+    }
+
+    @dispatch_table(RIB_CREATORS)
     def add_rib(
         self,
         type: Literal["Flat", "T", "U", "LL", "LR"],
@@ -827,21 +817,9 @@ class Section:
                 * U    = U 形加劲肋
                 * LL   = 左 L 形加劲肋
                 * LR   = 右 L 形加劲肋
-            args: 剩余参数透传给对应子方法
+            args: 类型字段之后的命令流字段，原样透传给对应子方法
         """
-        key = str(type).upper()
-        if key == "FLAT":
-            self.add_rib_flat(*args)
-        elif key == "T":
-            self.add_rib_t(*args)
-        elif key == "U":
-            self.add_rib_u(*args)
-        elif key in ("LL", "LR"):
-            self.add_rib_l(args[0], key, *args[1:])
-        else:
-            raise ValueError(
-                f"未知加劲肋类型: {type!r}，支持 Flat/T/U/LL/LR"
-            )
+        dispatch_call(self, self.RIB_CREATORS, type, *args)
 
     def add_rib_flat(
         self,
@@ -915,8 +893,8 @@ class Section:
 
     def add_rib_l(
         self,
-        str_name: str,
         type: Literal["LL", "LR"] = "LL",
+        str_name: str = "",
         h: float = 0.1,
         b: float = 0.1,
         t: float = 0.01,
@@ -924,9 +902,11 @@ class Section:
     ) -> None:
         '''添加 L 形加劲肋
 
+        形参顺序即命令流 `Rib, Index, Type, Name, H, B, T, R`。
+
         Args:
-            str_name (str): 加劲肋名称
             type (str): 加劲肋方向，LL = 左向L形，LR = 右向L形
+            str_name (str): 加劲肋名称
             h (float): 加劲肋高度
             b (float): 加劲肋宽度
             t (float): 加劲肋厚度
@@ -1330,104 +1310,89 @@ class SectionManager(BasicManager):
         return get_references("Section", no=no)
 
     # ── 增删改 ────────────────────────────────
+
+    #: 截面类型 → 创建方法。类型字段之后的字段原样作为位置实参传给目标方法。
+    CREATORS: dict[str, Any] = {
+        "LSHAPE": "create_Lshape",
+        "CIRCLE": "create_circle",
+        "TSHAPE": "create_Tshape",
+        "ISHAPE": "create_Ishape",
+        "SMALLBOX": "create_smallbox",
+        "RECT": "create_rect",
+        "ROUNDEDEND": "create_rounded_end",
+        "CONVENTIONALBOX": "create_conventionalbox",
+        "STREAMEDBOX": "create_streamed_box",
+        "DOUBLESIDEBOX": "create_double_side_box",
+        "RIBBEDSLAB": "create_ribbed_slab",
+        "TGIRDER": "create_TGirder",
+        "HOLLOWSLAB": "create_hollowslab",
+        "CUSTOM": "create_custom",
+        "STEELBEAMI": "create_steel_i",
+        "STEELBEAMBOX": "create_steel_box",
+        "STEELBOXTHREECELL": "create_steel_box_three_cell",
+        "STEELBOXITF": "create_steel_box_itf",
+        "STEELCANTIBOX": "create_steel_canti_box",
+        "STEELCANTIBOXIBF": "create_steel_canti_box_ibf",
+        "STEELCUSTOM": "create_steel_custom",
+        "STEELCUSTOMPLATE": "create_steel_custom_plate",
+        "COMPOSITESTEELI": "create_composite_steel_i",
+        "COMPOSITESTEELTROUGH": "create_composite_steel_trough",
+        "COMPOSITESTEELBOX": "create_composite_steel_box",
+        "COMPOSITECUSTOM": "create_composite_custom",
+        "NUMERICAL": "create_numerical",
+        # 型钢截面再按命令流的 UseCatalog 字段选手动/选型方法
+        **{
+            key: Dispatch(
+                "use_catalog",
+                {"0": f"{base}_manual", "1": f"{base}_catalog"},
+            )
+            for key, base in _SHAPED_STEEL_TYPES.items()
+        },
+    }
+
+    #: 历史/导出别名（build/command_map 用 FLATBOX，实际无 create_flat_box）
+    TYPE_ALIASES = {
+        "FLATBOX": "STREAMEDBOX",
+        "DOUBLE_SIDEBOX": "DOUBLESIDEBOX",
+        "STEELBOX3CELL": "STEELBOXTHREECELL",
+    }
+
+    #: 旧 .out 的类型名与新版重名，按字段数区分：
+    #: 旧版 STEELI/STEELBOX 指钢梁截面（引擎 UpdatePreviousCommand 更名为
+    #: SteelBeamI/SteelBeamBox）；文档把扁平箱梁的 Type 也写成 ConventionalBox，
+    #: 但它是 51 字段的 STREAMEDBOX。
+    LEGACY_BY_ARITY = {
+        ("STEELI", 7): "create_steel_i",
+        ("STEELBOX", 9): "create_steel_box",
+        ("CONVENTIONALBOX", 51): "create_streamed_box",
+    }
+
     def create(self, no: int | None, name: str, type: str, *args: Any, **kwargs: Any) -> Section:
-        """创建截面（便捷入口，内部转发到对应 create_* 方法）
+        """创建截面（便捷入口，内部按 :attr:`CREATORS` 转发到对应 create_* 方法）
+
+        类型字段之后的字段原样作为位置实参传给目标方法，与命令流一一对应；
+        型钢截面再按命令流的 UseCatalog 字段选手动/选型方法。
+
         Args:
             no: 截面编号，None 则自动分配
             name: 截面名称
             type: OSIS 截面类型，如 "CIRCLE" / "RECT" / "STEELBEAMBOX" 等
-            *args: 按位置传给对应 create_* 的参数
+            *args: 类型字段之后的命令流字段
             **kwargs: 按关键字传给对应 create_* 的参数
         Raises:
             ValueError: 未知的 type
             RuntimeError: 创建失败
         """
-        _creator = {
-            "LSHAPE": self.create_Lshape,
-            "CIRCLE": self.create_circle,
-            "TSHAPE": self.create_Tshape,
-            "ISHAPE": self.create_Ishape,
-            "SMALLBOX": self.create_smallbox,
-            "RECT": self.create_rect,
-            "ROUNDEDEND": self.create_rounded_end,
-            "CONVENTIONALBOX": self.create_conventionalbox,
-            "STREAMEDBOX": self.create_streamed_box,
-            "DOUBLESIDEBOX": self.create_double_side_box,
-            "RIBBEDSLAB": self.create_ribbed_slab,
-            "TGIRDER": self.create_TGirder,
-            "HOLLOWSLAB": self.create_hollowslab,
-            "CUSTOM": self.create_custom,
-            "STEELBEAMI": self.create_steel_i,
-            "STEELBEAMBOX": self.create_steel_box,
-            "STEELBOXTHREECELL": self.create_steel_box_three_cell,
-            "STEELBOXITF": self.create_steel_box_itf,
-            "STEELCANTIBOX": self.create_steel_canti_box,
-            "STEELCANTIBOXIBF": self.create_steel_canti_box_ibf,
-            "STEELCUSTOM": self.create_steel_custom,
-            "STEELCUSTOMPLATE": self.create_steel_custom_plate,
-            "COMPOSITESTEELI": self.create_composite_steel_i,
-            "COMPOSITESTEELTROUGH": self.create_composite_steel_trough,
-            "COMPOSITESTEELBOX": self.create_composite_steel_box,
-            "COMPOSITECUSTOM": self.create_composite_custom,
-            "NUMERICAL": self.create_numerical,
-            "STEELL": self.create_shaped_steel_l,
-            "STEELC": self.create_shaped_steel_c,
-            "STEELI": self.create_shaped_steel_i,
-            "STEELT": self.create_shaped_steel_t,
-            "STEELBOX": self.create_shaped_steel_box,
-            "STEELCC": self.create_shaped_steel_cc,
-            "STEELCIRCULARHOLLOW": self.create_shaped_steel_circular_hollow,
-            "STEELZ": self.create_shaped_steel_z,
-            "BUDOUBLEANGLE1": self.create_shaped_steel_bu_double_angle_1,
-            "BUDOUBLEANGLE2": self.create_shaped_steel_bu_double_angle_2,
-            "BUDOUBLEC": self.create_shaped_steel_bu_double_c,
-            "BUDOUBLEH": self.create_shaped_steel_bu_double_h,
-            "BUDOUBLECWEB1": self.create_shaped_steel_bu_double_cweb_1,
-            "BUDOUBLECWEB2": self.create_shaped_steel_bu_double_cweb_2,
-            "BUHWITHPLATES": self.create_shaped_steel_bu_h_with_plates,
-        }
-        # 历史/导出别名
-        _aliases = {
-            "FLATBOX": "STREAMEDBOX",  # build/command_map 用 FLATBOX，实际无 create_flat_box
-            "DOUBLE_SIDEBOX": "DOUBLESIDEBOX",
-            "STEELBOX3CELL": "STEELBOXTHREECELL",
-        }
-        type_key = type.upper()
-        type_key = _aliases.get(type_key, type_key)
-        if type_key not in _creator:
-            raise ValueError(
-                f"未知截面类型: {type!r}，支持: {', '.join(sorted(_creator))}"
-            )
-        # create_numerical 签名为 (no, name, ...)，其余为 (name, ..., no=no)
-        if type_key == "NUMERICAL":
-            if no is None:
-                no = self._next_no()
-            return _creator[type_key](no, name, *args, **kwargs)
-        # 旧版 .out 的 STEELI/STEELBOX 指钢梁截面（引擎 UpdatePreviousCommand
-        # 更名为 SteelBeamI/SteelBeamBox）；新版同名类型供单型钢截面使用。
-        # 两者字段数不同：钢梁 7/9 个，型钢手动 9/7 个、选型 3 个。
-        if type_key == "STEELI" and len(args) == 7:
-            return self.create_steel_i(no, name, *args)
-        if type_key == "STEELBOX" and len(args) == 9:
-            return self.create_steel_box(no, name, *args)
-        # 文档把扁平箱梁的 Type 也写成 ConventionalBox，但它是 51 字段的 STREAMEDBOX
-        if type_key == "CONVENTIONALBOX" and len(args) == 51:
-            return self.create_streamed_box(no, name, *args)
-        # 型钢截面：手动/选型两种字段序，按 UseCatalog 映射到形参名
-        if type_key in _SHAPED_STEEL_FIELDS and args and not kwargs:
-            try:
-                use_catalog = int(args[0])
-            except (TypeError, ValueError):
-                raise ValueError(f"{type_key} 的 UseCatalog 必须为 0 或 1: {args[0]!r}")
-            names = _SHAPED_STEEL_FIELDS[type_key][1 if use_catalog else 0]
-            extra = args[1:]
-            if len(extra) > len(names):
-                raise ValueError(
-                    f"{type_key} UseCatalog={use_catalog} 最多 {len(names)} 个参数，"
-                    f"收到 {len(extra)} 个: {extra!r}"
-                )
-            return _creator[type_key](no, name, use_catalog, **dict(zip(names, extra)))
-        return _creator[type_key](no, name, *args, **kwargs)
+        type_key = str(type).strip().upper()
+        type_key = self.TYPE_ALIASES.get(type_key, type_key)
+        if no is None:
+            no = self._next_no()
+        legacy = self.LEGACY_BY_ARITY.get((type_key, len(args)))
+        if legacy is not None and not kwargs:
+            return getattr(self, legacy)(no, name, *args)
+        return dispatch_call(
+            self, self.CREATORS, type_key, *args, ctx=(no, name), **kwargs
+        )
 
     def create_Lshape(
         self,
@@ -2807,6 +2772,44 @@ class SectionManager(BasicManager):
 
     # ── 型钢截面 ────────────────────────────────
 
+    def _shaped_steel(self, iface, no, name, type_name, **tail) -> Section:
+        """型钢截面的公共出口：字段按命令流顺序以关键字交给底层接口。"""
+        if no is None:
+            no = self._next_no()
+        missing = [k for k, v in tail.items() if v is None]
+        if missing:
+            raise ValueError(f"{type_name} 缺少参数: {', '.join(missing)}")
+        ok, err = iface(no, name, type_name, **tail)
+        if not ok:
+            raise RuntimeError(f"创建型钢截面 {no} 失败: {err}")
+        return self.get(no)
+
+    def create_shaped_steel_l_manual(
+        self,
+        no: int | None,
+        name: str,
+        h: float,
+        b: float,
+        tw: float,
+        tf: float,
+    ) -> Section:
+        """创建型钢角钢截面(SteelL)，手动输入尺寸。字段顺序与命令流一致。"""
+        return self._shaped_steel(
+            osis_section_shaped_steel_l, no, name, "SteelL", H=h, B=b, tw=tw, tf=tf
+        )
+
+    def create_shaped_steel_l_catalog(
+        self,
+        no: int | None,
+        name: str,
+        code: str,
+        designation: str,
+    ) -> Section:
+        """创建型钢角钢截面(SteelL)，从型钢库选型。字段顺序与命令流一致。"""
+        return self._shaped_steel(
+            osis_section_shaped_steel_l_catalog, no, name, "SteelL", Code=code, Designation=designation
+        )
+
     def create_shaped_steel_l(
         self,
         no: int | None,
@@ -2821,6 +2824,10 @@ class SectionManager(BasicManager):
     ) -> Section:
         """创建型钢角钢截面(SteelL)。
 
+        .. deprecated::
+            改用 :meth:`create_shaped_steel_l_manual` / :meth:`create_shaped_steel_l_catalog`，
+            字段与命令流一一对应。
+
         Args:
             no: 截面编号，不填则自动分配
             name: 截面名称
@@ -2832,19 +2839,39 @@ class SectionManager(BasicManager):
             code: 规范名称（GB_YB / GB_YB05 / GB50018_02），use_catalog=1 时使用
             designation: 型钢型号，use_catalog=1 时使用
         """
-        if no is None:
-            no = self._next_no()
         if use_catalog:
-            _require(("code", "designation"), code=code, designation=designation)
-            ok, err = osis_section_shaped_steel_l_catalog(
-                no, name, "SteelL", Code=code, Designation=designation)
-        else:
-            _require(("h", "b", "tw", "tf"), h=h, b=b, tw=tw, tf=tf)
-            ok, err = osis_section_shaped_steel_l(
-                no, name, "SteelL", H=h, B=b, tw=tw, tf=tf)
-        if not ok:
-            raise RuntimeError(f"创建型钢角钢截面 {no} 失败: {err}")
-        return self.get(no)
+            return self.create_shaped_steel_l_catalog(no, name, code, designation)
+        return self.create_shaped_steel_l_manual(no, name, h, b, tw, tf)
+
+    def create_shaped_steel_c_manual(
+        self,
+        no: int | None,
+        name: str,
+        h: float,
+        tw: float,
+        b1: float,
+        tf1: float,
+        b2: float,
+        tf2: float,
+        r1: float,
+        r2: float,
+    ) -> Section:
+        """创建型钢槽钢截面(SteelC)，手动输入尺寸。字段顺序与命令流一致。"""
+        return self._shaped_steel(
+            osis_section_shaped_steel_c, no, name, "SteelC", H=h, tw=tw, B1=b1, tf1=tf1, B2=b2, tf2=tf2, r1=r1, r2=r2
+        )
+
+    def create_shaped_steel_c_catalog(
+        self,
+        no: int | None,
+        name: str,
+        code: str,
+        designation: str,
+    ) -> Section:
+        """创建型钢槽钢截面(SteelC)，从型钢库选型。字段顺序与命令流一致。"""
+        return self._shaped_steel(
+            osis_section_shaped_steel_c_catalog, no, name, "SteelC", Code=code, Designation=designation
+        )
 
     def create_shaped_steel_c(
         self,
@@ -2864,6 +2891,10 @@ class SectionManager(BasicManager):
     ) -> Section:
         """创建型钢槽钢截面(SteelC)。
 
+        .. deprecated::
+            改用 :meth:`create_shaped_steel_c_manual` / :meth:`create_shaped_steel_c_catalog`，
+            字段与命令流一一对应。
+
         Args:
             no: 截面编号，不填则自动分配
             name: 截面名称
@@ -2879,20 +2910,39 @@ class SectionManager(BasicManager):
             code: 规范名称（GB_YB / GB_YB05 / GB50018_02），use_catalog=1 时使用
             designation: 型钢型号，use_catalog=1 时使用
         """
-        if no is None:
-            no = self._next_no()
         if use_catalog:
-            _require(("code", "designation"), code=code, designation=designation)
-            ok, err = osis_section_shaped_steel_c_catalog(
-                no, name, "SteelC", Code=code, Designation=designation)
-        else:
-            _require(("h", "tw", "b1", "tf1", "b2", "tf2", "r1", "r2"),
-                     h=h, tw=tw, b1=b1, tf1=tf1, b2=b2, tf2=tf2, r1=r1, r2=r2)
-            ok, err = osis_section_shaped_steel_c(
-                no, name, "SteelC", H=h, tw=tw, B1=b1, tf1=tf1, B2=b2, tf2=tf2, r1=r1, r2=r2)
-        if not ok:
-            raise RuntimeError(f"创建型钢槽钢截面 {no} 失败: {err}")
-        return self.get(no)
+            return self.create_shaped_steel_c_catalog(no, name, code, designation)
+        return self.create_shaped_steel_c_manual(no, name, h, tw, b1, tf1, b2, tf2, r1, r2)
+
+    def create_shaped_steel_i_manual(
+        self,
+        no: int | None,
+        name: str,
+        h: float,
+        tw: float,
+        b1: float,
+        tf1: float,
+        b2: float,
+        tf2: float,
+        r1: float,
+        r2: float,
+    ) -> Section:
+        """创建型钢工字型截面(SteelI)，手动输入尺寸。字段顺序与命令流一致。"""
+        return self._shaped_steel(
+            osis_section_shaped_steel_i, no, name, "SteelI", H=h, tw=tw, B1=b1, tf1=tf1, B2=b2, tf2=tf2, r1=r1, r2=r2
+        )
+
+    def create_shaped_steel_i_catalog(
+        self,
+        no: int | None,
+        name: str,
+        code: str,
+        designation: str,
+    ) -> Section:
+        """创建型钢工字型截面(SteelI)，从型钢库选型。字段顺序与命令流一致。"""
+        return self._shaped_steel(
+            osis_section_shaped_steel_i_catalog, no, name, "SteelI", Code=code, Designation=designation
+        )
 
     def create_shaped_steel_i(
         self,
@@ -2912,6 +2962,10 @@ class SectionManager(BasicManager):
     ) -> Section:
         """创建型钢工字型截面(SteelI)。
 
+        .. deprecated::
+            改用 :meth:`create_shaped_steel_i_manual` / :meth:`create_shaped_steel_i_catalog`，
+            字段与命令流一一对应。
+
         Args:
             no: 截面编号，不填则自动分配
             name: 截面名称
@@ -2927,20 +2981,35 @@ class SectionManager(BasicManager):
             code: 规范名称（GB_YB / GB_YB05 / GB50018_02），use_catalog=1 时使用
             designation: 型钢型号，use_catalog=1 时使用
         """
-        if no is None:
-            no = self._next_no()
         if use_catalog:
-            _require(("code", "designation"), code=code, designation=designation)
-            ok, err = osis_section_shaped_steel_i_catalog(
-                no, name, "SteelI", Code=code, Designation=designation)
-        else:
-            _require(("h", "tw", "b1", "tf1", "b2", "tf2", "r1", "r2"),
-                     h=h, tw=tw, b1=b1, tf1=tf1, b2=b2, tf2=tf2, r1=r1, r2=r2)
-            ok, err = osis_section_shaped_steel_i(
-                no, name, "SteelI", H=h, tw=tw, B1=b1, tf1=tf1, B2=b2, tf2=tf2, r1=r1, r2=r2)
-        if not ok:
-            raise RuntimeError(f"创建型钢工字型截面 {no} 失败: {err}")
-        return self.get(no)
+            return self.create_shaped_steel_i_catalog(no, name, code, designation)
+        return self.create_shaped_steel_i_manual(no, name, h, tw, b1, tf1, b2, tf2, r1, r2)
+
+    def create_shaped_steel_t_manual(
+        self,
+        no: int | None,
+        name: str,
+        h: float,
+        b: float,
+        tw: float,
+        tf: float,
+    ) -> Section:
+        """创建型钢 T 型截面(SteelT)，手动输入尺寸。字段顺序与命令流一致。"""
+        return self._shaped_steel(
+            osis_section_shaped_steel_t, no, name, "SteelT", H=h, B=b, tw=tw, tf=tf
+        )
+
+    def create_shaped_steel_t_catalog(
+        self,
+        no: int | None,
+        name: str,
+        code: str,
+        designation: str,
+    ) -> Section:
+        """创建型钢 T 型截面(SteelT)，从型钢库选型。字段顺序与命令流一致。"""
+        return self._shaped_steel(
+            osis_section_shaped_steel_t_catalog, no, name, "SteelT", Code=code, Designation=designation
+        )
 
     def create_shaped_steel_t(
         self,
@@ -2956,6 +3025,10 @@ class SectionManager(BasicManager):
     ) -> Section:
         """创建型钢 T 型截面(SteelT)。
 
+        .. deprecated::
+            改用 :meth:`create_shaped_steel_t_manual` / :meth:`create_shaped_steel_t_catalog`，
+            字段与命令流一一对应。
+
         Args:
             no: 截面编号，不填则自动分配
             name: 截面名称
@@ -2967,19 +3040,37 @@ class SectionManager(BasicManager):
             code: 规范名称（GB_YB / GB_YB05 / GB50018_02），use_catalog=1 时使用
             designation: 型钢型号，use_catalog=1 时使用
         """
-        if no is None:
-            no = self._next_no()
         if use_catalog:
-            _require(("code", "designation"), code=code, designation=designation)
-            ok, err = osis_section_shaped_steel_t_catalog(
-                no, name, "SteelT", Code=code, Designation=designation)
-        else:
-            _require(("h", "b", "tw", "tf"), h=h, b=b, tw=tw, tf=tf)
-            ok, err = osis_section_shaped_steel_t(
-                no, name, "SteelT", H=h, B=b, tw=tw, tf=tf)
-        if not ok:
-            raise RuntimeError(f"创建型钢 T 型截面 {no} 失败: {err}")
-        return self.get(no)
+            return self.create_shaped_steel_t_catalog(no, name, code, designation)
+        return self.create_shaped_steel_t_manual(no, name, h, b, tw, tf)
+
+    def create_shaped_steel_box_manual(
+        self,
+        no: int | None,
+        name: str,
+        h: float,
+        b: float,
+        tw: float,
+        tf1: float,
+        c: float,
+        tf2: float,
+    ) -> Section:
+        """创建型钢箱型截面(SteelBox)，手动输入尺寸。字段顺序与命令流一致。"""
+        return self._shaped_steel(
+            osis_section_shaped_steel_box, no, name, "SteelBox", H=h, B=b, tw=tw, tf1=tf1, C=c, tf2=tf2
+        )
+
+    def create_shaped_steel_box_catalog(
+        self,
+        no: int | None,
+        name: str,
+        code: str,
+        designation: str,
+    ) -> Section:
+        """创建型钢箱型截面(SteelBox)，从型钢库选型。字段顺序与命令流一致。"""
+        return self._shaped_steel(
+            osis_section_shaped_steel_box_catalog, no, name, "SteelBox", Code=code, Designation=designation
+        )
 
     def create_shaped_steel_box(
         self,
@@ -2997,6 +3088,10 @@ class SectionManager(BasicManager):
     ) -> Section:
         """创建型钢箱型截面(SteelBox)。
 
+        .. deprecated::
+            改用 :meth:`create_shaped_steel_box_manual` / :meth:`create_shaped_steel_box_catalog`，
+            字段与命令流一一对应。
+
         Args:
             no: 截面编号，不填则自动分配
             name: 截面名称
@@ -3010,20 +3105,36 @@ class SectionManager(BasicManager):
             code: 规范名称（GB_YB / GB_YB05 / GB50018_02），use_catalog=1 时使用
             designation: 型钢型号，use_catalog=1 时使用
         """
-        if no is None:
-            no = self._next_no()
         if use_catalog:
-            _require(("code", "designation"), code=code, designation=designation)
-            ok, err = osis_section_shaped_steel_box_catalog(
-                no, name, "SteelBox", Code=code, Designation=designation)
-        else:
-            _require(("h", "b", "tw", "tf1", "c", "tf2"),
-                     h=h, b=b, tw=tw, tf1=tf1, c=c, tf2=tf2)
-            ok, err = osis_section_shaped_steel_box(
-                no, name, "SteelBox", H=h, B=b, tw=tw, tf1=tf1, C=c, tf2=tf2)
-        if not ok:
-            raise RuntimeError(f"创建型钢箱型截面 {no} 失败: {err}")
-        return self.get(no)
+            return self.create_shaped_steel_box_catalog(no, name, code, designation)
+        return self.create_shaped_steel_box_manual(no, name, h, b, tw, tf1, c, tf2)
+
+    def create_shaped_steel_cc_manual(
+        self,
+        no: int | None,
+        name: str,
+        h: float,
+        b: float,
+        tw: float,
+        r: float,
+        d: float,
+    ) -> Section:
+        """创建型钢冷轧槽钢截面(SteelCC)，手动输入尺寸。字段顺序与命令流一致。"""
+        return self._shaped_steel(
+            osis_section_shaped_steel_cc, no, name, "SteelCC", H=h, B=b, tw=tw, r=r, d=d
+        )
+
+    def create_shaped_steel_cc_catalog(
+        self,
+        no: int | None,
+        name: str,
+        code: str,
+        designation: str,
+    ) -> Section:
+        """创建型钢冷轧槽钢截面(SteelCC)，从型钢库选型。字段顺序与命令流一致。"""
+        return self._shaped_steel(
+            osis_section_shaped_steel_cc_catalog, no, name, "SteelCC", Code=code, Designation=designation
+        )
 
     def create_shaped_steel_cc(
         self,
@@ -3040,6 +3151,10 @@ class SectionManager(BasicManager):
     ) -> Section:
         """创建型钢冷轧槽钢截面(SteelCC)。
 
+        .. deprecated::
+            改用 :meth:`create_shaped_steel_cc_manual` / :meth:`create_shaped_steel_cc_catalog`，
+            字段与命令流一一对应。
+
         Args:
             no: 截面编号，不填则自动分配
             name: 截面名称
@@ -3052,19 +3167,33 @@ class SectionManager(BasicManager):
             code: 规范名称（GB_YB / GB_YB05 / GB50018_02），use_catalog=1 时使用
             designation: 型钢型号，use_catalog=1 时使用
         """
-        if no is None:
-            no = self._next_no()
         if use_catalog:
-            _require(("code", "designation"), code=code, designation=designation)
-            ok, err = osis_section_shaped_steel_cc_catalog(
-                no, name, "SteelCC", Code=code, Designation=designation)
-        else:
-            _require(("h", "b", "tw", "r", "d"), h=h, b=b, tw=tw, r=r, d=d)
-            ok, err = osis_section_shaped_steel_cc(
-                no, name, "SteelCC", H=h, B=b, tw=tw, r=r, d=d)
-        if not ok:
-            raise RuntimeError(f"创建型钢冷轧槽钢截面 {no} 失败: {err}")
-        return self.get(no)
+            return self.create_shaped_steel_cc_catalog(no, name, code, designation)
+        return self.create_shaped_steel_cc_manual(no, name, h, b, tw, r, d)
+
+    def create_shaped_steel_circular_hollow_manual(
+        self,
+        no: int | None,
+        name: str,
+        d: float,
+        tw: float,
+    ) -> Section:
+        """创建型钢管型截面(SteelCircularHollow)，手动输入尺寸。字段顺序与命令流一致。"""
+        return self._shaped_steel(
+            osis_section_shaped_steel_circular_hollow, no, name, "SteelCircularHollow", D=d, Tw=tw
+        )
+
+    def create_shaped_steel_circular_hollow_catalog(
+        self,
+        no: int | None,
+        name: str,
+        code: str,
+        designation: str,
+    ) -> Section:
+        """创建型钢管型截面(SteelCircularHollow)，从型钢库选型。字段顺序与命令流一致。"""
+        return self._shaped_steel(
+            osis_section_shaped_steel_circular_hollow_catalog, no, name, "SteelCircularHollow", Code=code, Designation=designation
+        )
 
     def create_shaped_steel_circular_hollow(
         self,
@@ -3078,6 +3207,10 @@ class SectionManager(BasicManager):
     ) -> Section:
         """创建型钢管型截面(SteelCircularHollow)。
 
+        .. deprecated::
+            改用 :meth:`create_shaped_steel_circular_hollow_manual` / :meth:`create_shaped_steel_circular_hollow_catalog`，
+            字段与命令流一一对应。
+
         Args:
             no: 截面编号，不填则自动分配
             name: 截面名称
@@ -3087,19 +3220,37 @@ class SectionManager(BasicManager):
             code: 规范名称（GB_YB / GB_YB05 / GB50018_02），use_catalog=1 时使用
             designation: 型钢型号，use_catalog=1 时使用
         """
-        if no is None:
-            no = self._next_no()
         if use_catalog:
-            _require(("code", "designation"), code=code, designation=designation)
-            ok, err = osis_section_shaped_steel_circular_hollow_catalog(
-                no, name, "SteelCircularHollow", Code=code, Designation=designation)
-        else:
-            _require(("d", "tw"), d=d, tw=tw)
-            ok, err = osis_section_shaped_steel_circular_hollow(
-                no, name, "SteelCircularHollow", D=d, Tw=tw)
-        if not ok:
-            raise RuntimeError(f"创建型钢管型截面 {no} 失败: {err}")
-        return self.get(no)
+            return self.create_shaped_steel_circular_hollow_catalog(no, name, code, designation)
+        return self.create_shaped_steel_circular_hollow_manual(no, name, d, tw)
+
+    def create_shaped_steel_z_manual(
+        self,
+        no: int | None,
+        name: str,
+        h: float,
+        b: float,
+        tw: float,
+        r: float,
+        d: float,
+        th: float,
+    ) -> Section:
+        """创建型钢 Z 型截面(SteelZ)，手动输入尺寸。字段顺序与命令流一致。"""
+        return self._shaped_steel(
+            osis_section_shaped_steel_z, no, name, "SteelZ", H=h, B=b, Tw=tw, R=r, D=d, Th=th
+        )
+
+    def create_shaped_steel_z_catalog(
+        self,
+        no: int | None,
+        name: str,
+        code: str,
+        designation: str,
+    ) -> Section:
+        """创建型钢 Z 型截面(SteelZ)，从型钢库选型。字段顺序与命令流一致。"""
+        return self._shaped_steel(
+            osis_section_shaped_steel_z_catalog, no, name, "SteelZ", Code=code, Designation=designation
+        )
 
     def create_shaped_steel_z(
         self,
@@ -3117,6 +3268,10 @@ class SectionManager(BasicManager):
     ) -> Section:
         """创建型钢 Z 型截面(SteelZ)。
 
+        .. deprecated::
+            改用 :meth:`create_shaped_steel_z_manual` / :meth:`create_shaped_steel_z_catalog`，
+            字段与命令流一一对应。
+
         Args:
             no: 截面编号，不填则自动分配
             name: 截面名称
@@ -3130,19 +3285,36 @@ class SectionManager(BasicManager):
             code: 规范名称（GB_YB / GB_YB05 / GB50018_02），use_catalog=1 时使用
             designation: 型钢型号，use_catalog=1 时使用
         """
-        if no is None:
-            no = self._next_no()
         if use_catalog:
-            _require(("code", "designation"), code=code, designation=designation)
-            ok, err = osis_section_shaped_steel_z_catalog(
-                no, name, "SteelZ", Code=code, Designation=designation)
-        else:
-            _require(("h", "b", "tw", "r", "d", "th"), h=h, b=b, tw=tw, r=r, d=d, th=th)
-            ok, err = osis_section_shaped_steel_z(
-                no, name, "SteelZ", H=h, B=b, Tw=tw, R=r, D=d, Th=th)
-        if not ok:
-            raise RuntimeError(f"创建型钢 Z 型截面 {no} 失败: {err}")
-        return self.get(no)
+            return self.create_shaped_steel_z_catalog(no, name, code, designation)
+        return self.create_shaped_steel_z_manual(no, name, h, b, tw, r, d, th)
+
+    def create_shaped_steel_bu_double_angle_1_manual(
+        self,
+        no: int | None,
+        name: str,
+        h: float,
+        b: float,
+        tf1: float,
+        tf2: float,
+        c: float,
+    ) -> Section:
+        """创建双角钢截面(BUDoubleAngle1)，手动输入尺寸。字段顺序与命令流一致。"""
+        return self._shaped_steel(
+            osis_section_shaped_steel_bu_double_angle_1, no, name, "BUDoubleAngle1", H=h, B=b, Tf1=tf1, Tf2=tf2, C=c
+        )
+
+    def create_shaped_steel_bu_double_angle_1_catalog(
+        self,
+        no: int | None,
+        name: str,
+        code: str,
+        designation: str,
+    ) -> Section:
+        """创建双角钢截面(BUDoubleAngle1)，从型钢库选型。字段顺序与命令流一致。"""
+        return self._shaped_steel(
+            osis_section_shaped_steel_bu_double_angle_1_catalog, no, name, "BUDoubleAngle1", Code=code, Designation=designation
+        )
 
     def create_shaped_steel_bu_double_angle_1(
         self,
@@ -3159,6 +3331,10 @@ class SectionManager(BasicManager):
     ) -> Section:
         """创建双角钢截面(BUDoubleAngle1)。
 
+        .. deprecated::
+            改用 :meth:`create_shaped_steel_bu_double_angle_1_manual` / :meth:`create_shaped_steel_bu_double_angle_1_catalog`，
+            字段与命令流一一对应。
+
         Args:
             no: 截面编号，不填则自动分配
             name: 截面名称
@@ -3171,19 +3347,37 @@ class SectionManager(BasicManager):
             code: 规范名称（GB_YB / GB_YB05 / GB50018_02），use_catalog=1 时使用
             designation: 型钢型号，use_catalog=1 时使用
         """
-        if no is None:
-            no = self._next_no()
         if use_catalog:
-            _require(("code", "designation"), code=code, designation=designation)
-            ok, err = osis_section_shaped_steel_bu_double_angle_1_catalog(
-                no, name, "BUDoubleAngle1", Code=code, Designation=designation)
-        else:
-            _require(("h", "b", "tf1", "tf2", "c"), h=h, b=b, tf1=tf1, tf2=tf2, c=c)
-            ok, err = osis_section_shaped_steel_bu_double_angle_1(
-                no, name, "BUDoubleAngle1", H=h, B=b, Tf1=tf1, Tf2=tf2, C=c)
-        if not ok:
-            raise RuntimeError(f"创建双角钢截面 {no} 失败: {err}")
-        return self.get(no)
+            return self.create_shaped_steel_bu_double_angle_1_catalog(no, name, code, designation)
+        return self.create_shaped_steel_bu_double_angle_1_manual(no, name, h, b, tf1, tf2, c)
+
+    def create_shaped_steel_bu_double_angle_2_manual(
+        self,
+        no: int | None,
+        name: str,
+        h: float,
+        b: float,
+        tf1: float,
+        tf2: float,
+        c: float,
+    ) -> Section:
+        """创建交叉角钢截面(BUDoubleAngle2)，手动输入尺寸。字段顺序与命令流一致。"""
+        return self._shaped_steel(
+            osis_section_shaped_steel_bu_double_angle_2, no, name, "BUDoubleAngle2", H=h, B=b, Tf1=tf1, Tf2=tf2, C=c
+        )
+
+    def create_shaped_steel_bu_double_angle_2_catalog(
+        self,
+        no: int | None,
+        name: str,
+        code: str,
+        designation: str,
+        c: float,
+    ) -> Section:
+        """创建交叉角钢截面(BUDoubleAngle2)，从型钢库选型。字段顺序与命令流一致。"""
+        return self._shaped_steel(
+            osis_section_shaped_steel_bu_double_angle_2_catalog, no, name, "BUDoubleAngle2", Code=code, Designation=designation, C=c
+        )
 
     def create_shaped_steel_bu_double_angle_2(
         self,
@@ -3200,6 +3394,10 @@ class SectionManager(BasicManager):
     ) -> Section:
         """创建交叉角钢截面(BUDoubleAngle2)。
 
+        .. deprecated::
+            改用 :meth:`create_shaped_steel_bu_double_angle_2_manual` / :meth:`create_shaped_steel_bu_double_angle_2_catalog`，
+            字段与命令流一一对应。
+
         Args:
             no: 截面编号，不填则自动分配
             name: 截面名称
@@ -3212,19 +3410,36 @@ class SectionManager(BasicManager):
             code: 规范名称（GB_YB / GB_YB05 / GB50018_02），use_catalog=1 时使用
             designation: 型钢型号，use_catalog=1 时使用
         """
-        if no is None:
-            no = self._next_no()
         if use_catalog:
-            _require(("code", "designation", "c"), code=code, designation=designation, c=c)
-            ok, err = osis_section_shaped_steel_bu_double_angle_2_catalog(
-                no, name, "BUDoubleAngle2", Code=code, Designation=designation, C=c)
-        else:
-            _require(("h", "b", "tf1", "tf2", "c"), h=h, b=b, tf1=tf1, tf2=tf2, c=c)
-            ok, err = osis_section_shaped_steel_bu_double_angle_2(
-                no, name, "BUDoubleAngle2", H=h, B=b, Tf1=tf1, Tf2=tf2, C=c)
-        if not ok:
-            raise RuntimeError(f"创建交叉角钢截面 {no} 失败: {err}")
-        return self.get(no)
+            return self.create_shaped_steel_bu_double_angle_2_catalog(no, name, code, designation, c)
+        return self.create_shaped_steel_bu_double_angle_2_manual(no, name, h, b, tf1, tf2, c)
+
+    def create_shaped_steel_bu_double_c_manual(
+        self,
+        no: int | None,
+        name: str,
+        h: float,
+        b: float,
+        tw: float,
+        tf: float,
+        c: float,
+    ) -> Section:
+        """创建双槽钢截面(BUDoubleC)，手动输入尺寸。字段顺序与命令流一致。"""
+        return self._shaped_steel(
+            osis_section_shaped_steel_bu_double_c, no, name, "BUDoubleC", H=h, B=b, Tw=tw, Tf=tf, C=c
+        )
+
+    def create_shaped_steel_bu_double_c_catalog(
+        self,
+        no: int | None,
+        name: str,
+        code: str,
+        designation: str,
+    ) -> Section:
+        """创建双槽钢截面(BUDoubleC)，从型钢库选型。字段顺序与命令流一致。"""
+        return self._shaped_steel(
+            osis_section_shaped_steel_bu_double_c_catalog, no, name, "BUDoubleC", Code=code, Designation=designation
+        )
 
     def create_shaped_steel_bu_double_c(
         self,
@@ -3241,6 +3456,10 @@ class SectionManager(BasicManager):
     ) -> Section:
         """创建双槽钢截面(BUDoubleC)。
 
+        .. deprecated::
+            改用 :meth:`create_shaped_steel_bu_double_c_manual` / :meth:`create_shaped_steel_bu_double_c_catalog`，
+            字段与命令流一一对应。
+
         Args:
             no: 截面编号，不填则自动分配
             name: 截面名称
@@ -3253,19 +3472,41 @@ class SectionManager(BasicManager):
             code: 规范名称（GB_YB / GB_YB05 / GB50018_02），use_catalog=1 时使用
             designation: 型钢型号，use_catalog=1 时使用
         """
-        if no is None:
-            no = self._next_no()
         if use_catalog:
-            _require(("code", "designation"), code=code, designation=designation)
-            ok, err = osis_section_shaped_steel_bu_double_c_catalog(
-                no, name, "BUDoubleC", Code=code, Designation=designation)
-        else:
-            _require(("h", "b", "tw", "tf", "c"), h=h, b=b, tw=tw, tf=tf, c=c)
-            ok, err = osis_section_shaped_steel_bu_double_c(
-                no, name, "BUDoubleC", H=h, B=b, Tw=tw, Tf=tf, C=c)
-        if not ok:
-            raise RuntimeError(f"创建双槽钢截面 {no} 失败: {err}")
-        return self.get(no)
+            return self.create_shaped_steel_bu_double_c_catalog(no, name, code, designation)
+        return self.create_shaped_steel_bu_double_c_manual(no, name, h, b, tw, tf, c)
+
+    def create_shaped_steel_bu_double_h_manual(
+        self,
+        no: int | None,
+        name: str,
+        h1: float,
+        b1: float,
+        tw1: float,
+        tf1: float,
+        h2: float,
+        b2: float,
+        tw2: float,
+        tf2: float,
+    ) -> Section:
+        """创建双 H 型钢截面(BUDoubleH)，手动输入尺寸。字段顺序与命令流一致。"""
+        return self._shaped_steel(
+            osis_section_shaped_steel_bu_double_h, no, name, "BUDoubleH", H1=h1, B1=b1, Tw1=tw1, Tf1=tf1, H2=h2, B2=b2, Tw2=tw2, Tf2=tf2
+        )
+
+    def create_shaped_steel_bu_double_h_catalog(
+        self,
+        no: int | None,
+        name: str,
+        code1: str,
+        designation1: str,
+        code2: str,
+        designation2: str,
+    ) -> Section:
+        """创建双 H 型钢截面(BUDoubleH)，从型钢库选型。字段顺序与命令流一致。"""
+        return self._shaped_steel(
+            osis_section_shaped_steel_bu_double_h_catalog, no, name, "BUDoubleH", Code1=code1, Designation1=designation1, Code2=code2, Designation2=designation2
+        )
 
     def create_shaped_steel_bu_double_h(
         self,
@@ -3287,6 +3528,10 @@ class SectionManager(BasicManager):
     ) -> Section:
         """创建双 H 型钢截面(BUDoubleH)。
 
+        .. deprecated::
+            改用 :meth:`create_shaped_steel_bu_double_h_manual` / :meth:`create_shaped_steel_bu_double_h_catalog`，
+            字段与命令流一一对应。
+
         Args:
             no: 截面编号，不填则自动分配
             name: 截面名称
@@ -3304,24 +3549,39 @@ class SectionManager(BasicManager):
             code2: 规范 2 名称，use_catalog=1 时使用
             designation2: 型钢型号 2，use_catalog=1 时使用
         """
-        if no is None:
-            no = self._next_no()
         if use_catalog:
-            _require(("code1", "designation1", "code2", "designation2"),
-                     code1=code1, designation1=designation1,
-                     code2=code2, designation2=designation2)
-            ok, err = osis_section_shaped_steel_bu_double_h_catalog(
-                no, name, "BUDoubleH", Code1=code1, Designation1=designation1,
-                Code2=code2, Designation2=designation2)
-        else:
-            _require(("h1", "b1", "tw1", "tf1", "h2", "b2", "tw2", "tf2"),
-                     h1=h1, b1=b1, tw1=tw1, tf1=tf1, h2=h2, b2=b2, tw2=tw2, tf2=tf2)
-            ok, err = osis_section_shaped_steel_bu_double_h(
-                no, name, "BUDoubleH", H1=h1, B1=b1, Tw1=tw1, Tf1=tf1,
-                H2=h2, B2=b2, Tw2=tw2, Tf2=tf2)
-        if not ok:
-            raise RuntimeError(f"创建双 H 型钢截面 {no} 失败: {err}")
-        return self.get(no)
+            return self.create_shaped_steel_bu_double_h_catalog(no, name, code1, designation1, code2, designation2)
+        return self.create_shaped_steel_bu_double_h_manual(no, name, h1, b1, tw1, tf1, h2, b2, tw2, tf2)
+
+    def create_shaped_steel_bu_double_cweb_1_manual(
+        self,
+        no: int | None,
+        name: str,
+        h: float,
+        b: float,
+        tw: float,
+        tf: float,
+        bs: float,
+        ts: float,
+    ) -> Section:
+        """创建双槽钢+腹板截面1(BUDoubleCWeb1)，手动输入尺寸。字段顺序与命令流一致。"""
+        return self._shaped_steel(
+            osis_section_shaped_steel_bu_double_cweb_1, no, name, "BUDoubleCWeb1", H=h, B=b, Tw=tw, Tf=tf, Bs=bs, Ts=ts
+        )
+
+    def create_shaped_steel_bu_double_cweb_1_catalog(
+        self,
+        no: int | None,
+        name: str,
+        code: str,
+        designation: str,
+        bs: float,
+        ts: float,
+    ) -> Section:
+        """创建双槽钢+腹板截面1(BUDoubleCWeb1)，从型钢库选型。字段顺序与命令流一致。"""
+        return self._shaped_steel(
+            osis_section_shaped_steel_bu_double_cweb_1_catalog, no, name, "BUDoubleCWeb1", Code=code, Designation=designation, Bs=bs, Ts=ts
+        )
 
     def create_shaped_steel_bu_double_cweb_1(
         self,
@@ -3339,6 +3599,10 @@ class SectionManager(BasicManager):
     ) -> Section:
         """创建双槽钢+腹板截面1(BUDoubleCWeb1)。
 
+        .. deprecated::
+            改用 :meth:`create_shaped_steel_bu_double_cweb_1_manual` / :meth:`create_shaped_steel_bu_double_cweb_1_catalog`，
+            字段与命令流一一对应。
+
         Args:
             no: 截面编号，不填则自动分配
             name: 截面名称
@@ -3352,21 +3616,39 @@ class SectionManager(BasicManager):
             code: 规范名称（GB_YB / GB_YB05 / GB50018_02），use_catalog=1 时使用
             designation: 型钢型号，use_catalog=1 时使用
         """
-        if no is None:
-            no = self._next_no()
         if use_catalog:
-            _require(("code", "designation", "bs", "ts"),
-                     code=code, designation=designation, bs=bs, ts=ts)
-            ok, err = osis_section_shaped_steel_bu_double_cweb_1_catalog(
-                no, name, "BUDoubleCWeb1", Code=code, Designation=designation, Bs=bs, Ts=ts)
-        else:
-            _require(("h", "b", "tw", "tf", "bs", "ts"),
-                     h=h, b=b, tw=tw, tf=tf, bs=bs, ts=ts)
-            ok, err = osis_section_shaped_steel_bu_double_cweb_1(
-                no, name, "BUDoubleCWeb1", H=h, B=b, Tw=tw, Tf=tf, Bs=bs, Ts=ts)
-        if not ok:
-            raise RuntimeError(f"创建双槽钢+腹板截面1 {no} 失败: {err}")
-        return self.get(no)
+            return self.create_shaped_steel_bu_double_cweb_1_catalog(no, name, code, designation, bs, ts)
+        return self.create_shaped_steel_bu_double_cweb_1_manual(no, name, h, b, tw, tf, bs, ts)
+
+    def create_shaped_steel_bu_double_cweb_2_manual(
+        self,
+        no: int | None,
+        name: str,
+        h: float,
+        b: float,
+        tw: float,
+        tf: float,
+        bs: float,
+        ts: float,
+    ) -> Section:
+        """创建双槽钢+腹板截面2(BUDoubleCWeb2)，手动输入尺寸。字段顺序与命令流一致。"""
+        return self._shaped_steel(
+            osis_section_shaped_steel_bu_double_cweb_2, no, name, "BUDoubleCWeb2", H=h, B=b, Tw=tw, Tf=tf, Bs=bs, Ts=ts
+        )
+
+    def create_shaped_steel_bu_double_cweb_2_catalog(
+        self,
+        no: int | None,
+        name: str,
+        code: str,
+        designation: str,
+        bs: float,
+        ts: float,
+    ) -> Section:
+        """创建双槽钢+腹板截面2(BUDoubleCWeb2)，从型钢库选型。字段顺序与命令流一致。"""
+        return self._shaped_steel(
+            osis_section_shaped_steel_bu_double_cweb_2_catalog, no, name, "BUDoubleCWeb2", Code=code, Designation=designation, Bs=bs, Ts=ts
+        )
 
     def create_shaped_steel_bu_double_cweb_2(
         self,
@@ -3384,6 +3666,10 @@ class SectionManager(BasicManager):
     ) -> Section:
         """创建双槽钢+腹板截面2(BUDoubleCWeb2)。
 
+        .. deprecated::
+            改用 :meth:`create_shaped_steel_bu_double_cweb_2_manual` / :meth:`create_shaped_steel_bu_double_cweb_2_catalog`，
+            字段与命令流一一对应。
+
         Args:
             no: 截面编号，不填则自动分配
             name: 截面名称
@@ -3397,21 +3683,39 @@ class SectionManager(BasicManager):
             code: 规范名称（GB_YB / GB_YB05 / GB50018_02），use_catalog=1 时使用
             designation: 型钢型号，use_catalog=1 时使用
         """
-        if no is None:
-            no = self._next_no()
         if use_catalog:
-            _require(("code", "designation", "bs", "ts"),
-                     code=code, designation=designation, bs=bs, ts=ts)
-            ok, err = osis_section_shaped_steel_bu_double_cweb_2_catalog(
-                no, name, "BUDoubleCWeb2", Code=code, Designation=designation, Bs=bs, Ts=ts)
-        else:
-            _require(("h", "b", "tw", "tf", "bs", "ts"),
-                     h=h, b=b, tw=tw, tf=tf, bs=bs, ts=ts)
-            ok, err = osis_section_shaped_steel_bu_double_cweb_2(
-                no, name, "BUDoubleCWeb2", H=h, B=b, Tw=tw, Tf=tf, Bs=bs, Ts=ts)
-        if not ok:
-            raise RuntimeError(f"创建双槽钢+腹板截面2 {no} 失败: {err}")
-        return self.get(no)
+            return self.create_shaped_steel_bu_double_cweb_2_catalog(no, name, code, designation, bs, ts)
+        return self.create_shaped_steel_bu_double_cweb_2_manual(no, name, h, b, tw, tf, bs, ts)
+
+    def create_shaped_steel_bu_h_with_plates_manual(
+        self,
+        no: int | None,
+        name: str,
+        h: float,
+        b: float,
+        tw: float,
+        tf: float,
+        c: float,
+        ts: float,
+    ) -> Section:
+        """创建 H 型钢+双板截面(BUHWithPlates)，手动输入尺寸。字段顺序与命令流一致。"""
+        return self._shaped_steel(
+            osis_section_shaped_steel_bu_h_with_plates, no, name, "BUHWithPlates", H=h, B=b, Tw=tw, Tf=tf, C=c, Ts=ts
+        )
+
+    def create_shaped_steel_bu_h_with_plates_catalog(
+        self,
+        no: int | None,
+        name: str,
+        code: str,
+        designation: str,
+        c: float,
+        ts: float,
+    ) -> Section:
+        """创建 H 型钢+双板截面(BUHWithPlates)，从型钢库选型。字段顺序与命令流一致。"""
+        return self._shaped_steel(
+            osis_section_shaped_steel_bu_h_with_plates_catalog, no, name, "BUHWithPlates", Code=code, Designation=designation, C=c, Ts=ts
+        )
 
     def create_shaped_steel_bu_h_with_plates(
         self,
@@ -3429,6 +3733,10 @@ class SectionManager(BasicManager):
     ) -> Section:
         """创建 H 型钢+双板截面(BUHWithPlates)。
 
+        .. deprecated::
+            改用 :meth:`create_shaped_steel_bu_h_with_plates_manual` / :meth:`create_shaped_steel_bu_h_with_plates_catalog`，
+            字段与命令流一一对应。
+
         Args:
             no: 截面编号，不填则自动分配
             name: 截面名称
@@ -3442,21 +3750,10 @@ class SectionManager(BasicManager):
             code: 规范名称（GB_YB / GB_YB05 / GB50018_02），use_catalog=1 时使用
             designation: 型钢型号，use_catalog=1 时使用
         """
-        if no is None:
-            no = self._next_no()
         if use_catalog:
-            _require(("code", "designation", "c", "ts"),
-                     code=code, designation=designation, c=c, ts=ts)
-            ok, err = osis_section_shaped_steel_bu_h_with_plates_catalog(
-                no, name, "BUHWithPlates", Code=code, Designation=designation, C=c, Ts=ts)
-        else:
-            _require(("h", "b", "tw", "tf", "c", "ts"),
-                     h=h, b=b, tw=tw, tf=tf, c=c, ts=ts)
-            ok, err = osis_section_shaped_steel_bu_h_with_plates(
-                no, name, "BUHWithPlates", H=h, B=b, Tw=tw, Tf=tf, C=c, Ts=ts)
-        if not ok:
-            raise RuntimeError(f"创建 H 型钢+双板截面 {no} 失败: {err}")
-        return self.get(no)
+            return self.create_shaped_steel_bu_h_with_plates_catalog(no, name, code, designation, c, ts)
+        return self.create_shaped_steel_bu_h_with_plates_manual(no, name, h, b, tw, tf, c, ts)
+
 
     # ── 截面特性 ────────────────────────────────
 

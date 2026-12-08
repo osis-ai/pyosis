@@ -10,6 +10,7 @@ from typing import Any, Literal
 
 from ..core import REGISTRY
 from ..core.basic_manager import BasicManager
+from ..core.dispatch import call as dispatch_call
 
 
 @REGISTRY.register("StrengthPrg")
@@ -124,6 +125,13 @@ class StrengthProgManager(BasicManager):
 
     _entity_key_attr = "name"
 
+    #: 强度进展类型 → 创建方法
+    CREATORS = {
+        "ACI": "create_aci",
+        "CEBFIP2010": "create_cebfip2010",
+        "CUSTOM": "create_custom",
+    }
+
     def create(
         self,
         index: str,
@@ -131,17 +139,12 @@ class StrengthProgManager(BasicManager):
         *args: Any,
         **kwargs: Any,
     ) -> None:
-        '''创建或修改强度进展特性（便捷入口，内部转发到对应 create_* 方法）
-
-        type 路由映射：
-            * "ACI" -> create_aci
-            * "CEBFIP2010" -> create_cebfip2010
-            * "CUSTOM" -> create_custom
+        '''创建或修改强度进展特性（便捷入口，内部按 :attr:`CREATORS` 转发）
 
         Args:
             index (str): 强度进展名称
-            type (str): 强度进展类型
-            *args: 按位置传给对应 create_* 的参数
+            type (str): 强度进展类型，ACI / CEBFIP2010 / CUSTOM
+            *args: 类型字段之后的命令流字段
             **kwargs: 按关键字传给对应 create_* 的参数
 
         Raises:
@@ -154,17 +157,7 @@ class StrengthProgManager(BasicManager):
             >>> property_manager.strength_prog.create("SP3", "CUSTOM", 1.0,
             ...     [1.0, 2.0e7, 1.0e6, 2.0e10, 28.0, 5.0e7, 2.5e6, 3.0e10])
         '''
-        _creator = {
-            "ACI": self.create_aci,
-            "CEBFIP2010": self.create_cebfip2010,
-            "CUSTOM": self.create_custom,
-        }
-        type_key = str(type).strip().upper()
-        if type_key not in _creator:
-            raise ValueError(
-                f"未知强度进展类型: {type!r}，支持: {', '.join(_creator)}"
-            )
-        return _creator[type_key](index, *args, **kwargs)
+        return dispatch_call(self, self.CREATORS, type, *args, ctx=(index,), **kwargs)
 
     def create_aci(self, index: str, f28: float, a: float, b: float) -> None:
         '''创建或修改 ACI 规范强度进展特性

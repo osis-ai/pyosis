@@ -42,6 +42,7 @@ from ..core.client import osis_client
 from ..core import get_references, raise_if_occupied
 from ..core.basic_manager import BasicManager
 from ..core.enums import PropertyType
+from ..core.dispatch import call as dispatch_call
 
 @dataclass(frozen=False)
 class Point3D:
@@ -102,6 +103,12 @@ class CoordinateManager(BasicManager):
     _entity_class = Coordinate
     _entity_key_attr = "no"
 
+    #: 坐标系类型 → 创建方法
+    CREATORS = {
+        "TRIPT": "create_three_point",
+        "DBPT": "create_two_point_rotation",
+    }
+
     def create(
         self,
         no: int,
@@ -109,16 +116,12 @@ class CoordinateManager(BasicManager):
         *args: Any,
         **kwargs: Any,
     ) -> None:
-        '''创建或修改空间坐标系（便捷入口，内部转发到对应 create_* 方法）
-
-        type 路由映射：
-            * "TRIPT" -> create_three_point
-            * "DBPT"  -> create_two_point_rotation
+        '''创建或修改空间坐标系（便捷入口，内部按 :attr:`CREATORS` 转发）
 
         Args:
             no (int): 坐标系编号
-            type (str): 坐标系类型
-            *args: 按位置传给对应 create_* 的参数
+            type (str): 坐标系类型，TRIPT = 三点坐标系，DBPT = 两点加转角
+            *args: 类型字段之后的命令流字段
             **kwargs: 按关键字传给对应 create_* 的参数
 
         Raises:
@@ -131,16 +134,7 @@ class CoordinateManager(BasicManager):
             >>> property_manager.coord.create(2, "DBPT",
             ...     0, 0, 0, 10, 0, 0, angle=90.0)
         '''
-        _creator = {
-            "TRIPT": self.create_three_point,
-            "DBPT":  self.create_two_point_rotation,
-        }
-        type_key = type.upper()
-        if type_key not in _creator:
-            raise ValueError(
-                f"未知坐标系类型: {type!r}，支持: {', '.join(_creator)}"
-            )
-        return _creator[type_key](no, *args, **kwargs)
+        return dispatch_call(self, self.CREATORS, type, *args, ctx=(no,), **kwargs)
 
     def create_three_point(
         self,

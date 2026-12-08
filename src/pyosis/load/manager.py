@@ -13,12 +13,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Literal, Any
+from typing import Literal, Any, Sequence
 
 from ..core.client import osis_client
 from ..core import get_references, raise_if_occupied
 from ..core.batch import batch_state
 from ..core.basic_manager import BasicManager
+from ..core.dispatch import Dispatch, WithType, call as dispatch_call
 from ..core.enums import loadcase_type_name, TensionType
 from ..core.normalize import as_no, as_name
 from .loadcase import (
@@ -252,32 +253,39 @@ class LoadCase:
 
     # ── 荷载添加 ──────────────────────────────
 
-    def create(self, type: str, *args: Any, **kwargs: Any) -> LoadCase | None:
-        '''添加荷载（便捷入口，内部转发到对应 create_* 方法）
+    #: 荷载类型 → 添加方法。命令流里 `Load,<类型>,<工况>,...` 的类型字段之后
+    #: 就是各方法的形参，create 只负责按类型选方法，不做任何重排或补位。
+    CREATORS = {
+        "GRAVITY":      "create_gravity",
+        "NFORCE":       "create_nforce",
+        "LINE":         "create_line_load",
+        "BLINE":        "create_beam_line_load",
+        "DISTRB":       "create_distrb",
+        "DISPLACEMENT": "create_displacement",
+        "INITIAL":      "create_initial_force",
+        "UTEMP":        "create_uniform_temperature",
+        "GTEMP":        "create_gradient_temperature",
+        "PST":          "create_prestress",
+        "CFORCE":       "create_cable_force",
+        "PTF":          "create_point_force",
+        "PTM":          "create_point_moment",
+        "ESRFC":        "create_esrfc_load",
+        "FP":           "create_fp_load",
+        "SURFACE_VEC":  "create_surface_load_vector",
+        "PLANE":        "create_plane",
+        # pyosis 侧的别名，不对应命令流类型
+        "CONCENTRATED": "create_concentrated_force",
+        "SURFACE":      "create_esrfc_load",
+    }
 
-        type 决定具体荷载类型，对应关系：
-            GRAVITY      -> create_gravity
-            NFORCE       -> create_nforce
-            LINE         -> create_line_load
-            BLINE        -> create_beam_line_load
-            DISTRB       -> create_distrb
-            DISPLACEMENT -> create_displacement
-            INITIAL      -> create_initial_force
-            UTEMP        -> create_uniform_temperature
-            GTEMP        -> create_gradient_temperature
-            PST          -> create_prestress
-            CFORCE       -> create_cable_force
-            CONCENTRATED -> create_concentrated_force
-            SURFACE      -> create_surface_load
-            ESRFC        -> create_surface_load
-            FP           -> create_surface_load
-            SURFACE_VEC  -> create_surface_load_vector
-            PLANE        -> create_plane_load
-            PTF/PTM      -> create_concentrated_force (is_moment)
+    def create(self, type: str, *args: Any, **kwargs: Any) -> LoadCase | None:
+        '''添加荷载（便捷入口，内部按 :attr:`CREATORS` 转发到对应 create_* 方法）
+
+        类型字段之后的字段原样作为位置实参传给目标方法，与命令流一一对应。
 
         Args:
-            type (str): 荷载类型关键字
-            *args: 透传给具体 create_* 方法
+            type (str): 荷载类型关键字，见 :attr:`CREATORS`
+            *args: 类型字段之后的命令流字段
             **kwargs: 透传给具体 create_* 方法
 
         Returns:
@@ -287,57 +295,7 @@ class LoadCase:
             ValueError: 未知的 type
             RuntimeError: 创建失败时抛出异常
         '''
-        _creator = {
-            "GRAVITY":      self.create_gravity,
-            "NFORCE":       self.create_nforce,
-            "LINE":         self.create_line_load,
-            "BLINE":        self.create_beam_line_load,
-            "DISTRB":       self.create_distrb,
-            "DISPLACEMENT": self.create_displacement,
-            "INITIAL":      self.create_initial_force,
-            "UTEMP":        self.create_uniform_temperature,
-            "GTEMP":        self.create_gradient_temperature,
-            "PST":          self.create_prestress,
-            "CFORCE":       self.create_cable_force,
-            "CONCENTRATED": self.create_concentrated_force,
-            # "PTF":          self.create_concentrated_force,
-            # "PTM":          self.create_concentrated_force,
-            "SURFACE":      self.create_surface_load,
-            "ESRFC":        self.create_surface_load,
-            "FP":           self.create_surface_load,
-            "SURFACE_VEC":  self.create_surface_load_vector,
-            "PLANE":        self.create_plane_load,
-        }
-        type_key = type.strip().upper()
-
-        if type_key in ("PTF", "PTM"):
-            elem, e_coord, n_range, *rest = args
-            forces = [list(rest[i: i + 6]) for i in range(0, len(rest), 6)]
-            return self.create_concentrated_force(elem,e_coord,is_moment=(type_key == "PTM"),forces=forces)
-        if type_key not in _creator:
-            raise ValueError(f"未知荷载类型: {type!r}，支持: {', '.join(_creator)}")
-        if type_key in ("ESRFC", "FP"):
-            kwargs.setdefault("e_type", type_key)
-        # 布置平面荷载：命令流把三个点坐标展平成 9 列，create_plane_load 收 3 个元组
-        if type_key == "PLANE" and len(args) >= 3 and not isinstance(args[2], (tuple, list)):
-            if len(args) < 11:
-                raise ValueError(
-                    f"布置平面荷载至少需要 PlanarLoadName, ElemType, P1..P3 共 11 个字段，"
-                    f"收到 {len(args)} 个: {args!r}"
-                )
-            name, elem_type = args[0], args[1]
-            p1, p2, p3 = tuple(args[2:5]), tuple(args[5:8]), tuple(args[8:11])
-            tail = list(args[11:])
-            head = tail[:8]
-            while len(head) < 8:
-                head.append(None)
-            tolerance, load_position, elem_group, load_surface, direction, projection, copy_op, copy_dir = head
-            copies = tail[8:] or None
-            return self.create_plane_load(
-                name, elem_type, p1, p2, p3, tolerance, load_position,
-                elem_group, load_surface, direction, projection, copy_op, copy_dir, copies,
-            )
-        return _creator[type_key](*args, **kwargs)
+        return dispatch_call(self, self.CREATORS, type, *args, **kwargs)
 
     def create_gravity(
             self,
@@ -579,6 +537,84 @@ class LoadCase:
             raise RuntimeError(f"添加梁单元分布荷载到工况 {self.name} 失败: {err}")
         return self.refresh()
 
+    def _point_load(
+        self,
+        e_type: Literal["PTF", "PTM"],
+        entity: int,
+        coord_system: int,
+        load_range: int,
+        params: Sequence[float],
+    ) -> LoadCase:
+        """集中力 / 集中力矩的公共出口，字段与命令流一致。"""
+        if load_range < 1 or load_range > 5:
+            raise ValueError(f"荷载组数必须在 1~5 之间，当前为 {load_range}")
+        if len(params) != load_range * 6:
+            raise ValueError(
+                f"每组力/力矩必须包含6个参数 [offsetX, offsetY, offsetZ, Px, Py, Pz]，"
+                f"{load_range} 组需要 {load_range * 6} 个，当前为 {len(params)} 个"
+            )
+        ok, err = osis_load_concentrated(
+            e_type, self.name, entity, coord_system, load_range, list(params)
+        )
+        if not ok:
+            force_type = "集中力矩" if e_type == "PTM" else "集中力"
+            raise RuntimeError(f"添加{force_type}到工况 {self.name} 失败: {err}")
+        return self.refresh()
+
+    def create_point_force(
+            self,
+            entity: int,
+            coord_system: Literal[0, 1] = 1,
+            load_range: int = 1,
+            *params: float,
+    ) -> LoadCase:
+        '''添加任意节间集中力（PTF）
+
+        Args:
+            entity (int): 单元编号
+            coord_system (int): 坐标系
+                * 0 = 单元坐标系
+                * 1 = 整体坐标系
+            load_range (int): 荷载组数，1~5
+            *params: 各组力参数，按顺序每组 6 个：
+                [offsetX, offsetY, offsetZ, Px, Py, Pz]
+
+        Returns:
+            更新后的 LoadCase 对象
+
+        Raises:
+            ValueError: 组数不在 1~5 范围内，或参数个数与组数不符
+            RuntimeError: 添加失败时抛出异常
+        '''
+        return self._point_load("PTF", entity, coord_system, load_range, params)
+
+    def create_point_moment(
+            self,
+            entity: int,
+            coord_system: Literal[0, 1] = 1,
+            load_range: int = 1,
+            *params: float,
+    ) -> LoadCase:
+        '''添加任意节间集中力矩（PTM）
+
+        Args:
+            entity (int): 单元编号
+            coord_system (int): 坐标系
+                * 0 = 单元坐标系
+                * 1 = 整体坐标系
+            load_range (int): 荷载组数，1~5
+            *params: 各组力矩参数，按顺序每组 6 个：
+                [offsetX, offsetY, offsetZ, Mx, My, Mz]
+
+        Returns:
+            更新后的 LoadCase 对象
+
+        Raises:
+            ValueError: 组数不在 1~5 范围内，或参数个数与组数不符
+            RuntimeError: 添加失败时抛出异常
+        '''
+        return self._point_load("PTM", entity, coord_system, load_range, params)
+
     def create_concentrated_force(
             self,
             entity: int,
@@ -586,7 +622,11 @@ class LoadCase:
             is_moment: bool = False,
             forces: list[list[float]] = None,
     ) -> LoadCase:
-        '''添加任意节间集中力/力矩
+        '''添加任意节间集中力/力矩（分组写法）
+
+        .. deprecated::
+            改用 :meth:`create_point_force` / :meth:`create_point_moment`，
+            它们的字段与命令流一一对应。
 
         Args:
             entity (int): 单元编号
@@ -608,27 +648,17 @@ class LoadCase:
             ValueError: forces 组数不在 1~5 范围内或每组参数数量不为 6
             RuntimeError: 添加失败时抛出异常
         '''
-        if forces is None:
+        if not forces:
             forces = []
-        
-        nLoadRange = len(forces)
-        if nLoadRange < 1 or nLoadRange > 5:
-            raise ValueError(f"forces 组数必须在 1~5 之间，当前为 {nLoadRange}")
-        
-        # 展平参数列表
-        params = []
+        params: list[float] = []
         for force in forces:
             if len(force) != 6:
-                raise ValueError(f"每组力/力矩必须包含6个参数 [offsetX, offsetY, offsetZ, Px, Py, Pz]，当前为 {len(force)}")
+                raise ValueError(
+                    f"每组力/力矩必须包含6个参数 [offsetX, offsetY, offsetZ, Px, Py, Pz]，当前为 {len(force)}"
+                )
             params.extend(force)
-
-        ok, err = osis_load_concentrated(
-            "PTM" if is_moment else "PTF", self.name, entity, coord_system, nLoadRange, params
-        )
-        if not ok:
-            force_type = "集中力矩" if is_moment else "集中力"
-            raise RuntimeError(f"添加{force_type}到工况 {self.name} 失败: {err}")
-        return self.refresh()
+        method = self.create_point_moment if is_moment else self.create_point_force
+        return method(entity, coord_system, len(forces), *params)
 
     def create_displacement(
             self,
@@ -866,6 +896,86 @@ class LoadCase:
             raise RuntimeError(f"添加索力荷载到工况 {self.name} 失败: {err}")
         return self.refresh()
 
+    def create_esrfc_load(
+            self,
+            entity: str,
+            plane: str = "1",
+            direction: str = "X",
+            coord_type: Literal["0", "1", "2"] = "0",
+            p1: str = "0",
+            p2: str = "0",
+            p3: str = "0",
+            p4: str = None,
+    ) -> LoadCase:
+        '''添加单元面荷载（ESRFC），不考虑边中节点荷载插值
+
+        Args:
+            entity (str): 单元编号
+            plane (str): 面位置，板壳单元默认输入1，实体单元输入1,2,3,4,5,6
+            direction (str): 方向，X, Y, Z
+            coord_type (str): 坐标系
+                * 0 = 局部
+                * 1 = 整体
+                * 2 = 整体 + 投影
+            p1 (str): 对应 plane 的角节点荷载值，量纲为 M L^-1 T^-2
+            p2 (str): 对应 plane 的角节点荷载值，量纲为 M L^-1 T^-2
+            p3 (str): 对应 plane 的角节点荷载值，量纲为 M L^-1 T^-2
+            p4 (str): 对应 plane 的角节点荷载值，量纲为 M L^-1 T^-2，可缺省，填 None 时命令流省略该列
+
+        Returns:
+            更新后的 LoadCase 对象
+
+        Raises:
+            RuntimeError: 添加失败时抛出异常
+        '''
+        ok, err = osis_load_surface_load(
+            "ESRFC", self.name, entity, plane, direction,
+            coord_type, p1, p2, p3, p4
+        )
+        if not ok:
+            raise RuntimeError(f"添加单元面荷载到工况 {self.name} 失败: {err}")
+        return self.refresh()
+
+    def create_fp_load(
+            self,
+            entity: str,
+            plane: str = "1",
+            direction: str = "X",
+            coord_type: Literal["0", "1", "2"] = "0",
+            p1: str = "0",
+            p2: str = "0",
+            p3: str = "0",
+            p4: str = None,
+    ) -> LoadCase:
+        '''添加流体压力荷载（FP）
+
+        Args:
+            entity (str): 单元编号
+            plane (str): 面位置，板壳单元默认输入1，实体单元输入1,2,3,4,5,6
+            direction (str): 方向，X, Y, Z
+            coord_type (str): 坐标系
+                * 0 = 局部
+                * 1 = 整体
+                * 2 = 整体 + 投影
+            p1 (str): 对应 plane 的角节点荷载值，量纲为 M L^-1 T^-2
+            p2 (str): 对应 plane 的角节点荷载值，量纲为 M L^-1 T^-2
+            p3 (str): 对应 plane 的角节点荷载值，量纲为 M L^-1 T^-2
+            p4 (str): 对应 plane 的角节点荷载值，量纲为 M L^-1 T^-2，可缺省，填 None 时命令流省略该列
+
+        Returns:
+            更新后的 LoadCase 对象
+
+        Raises:
+            RuntimeError: 添加失败时抛出异常
+        '''
+        ok, err = osis_load_fluid_pressure(
+            "FP", self.name, entity, plane, direction,
+            coord_type, p1, p2, p3, p4
+        )
+        if not ok:
+            raise RuntimeError(f"添加流体压力荷载到工况 {self.name} 失败: {err}")
+        return self.refresh()
+
     def create_surface_load(
             self,
             entity: str,
@@ -878,7 +988,11 @@ class LoadCase:
             p4: str = None,
             e_type: Literal["ESRFC", "FP"] = "ESRFC",
     ) -> LoadCase:
-        '''添加单元面荷载，不考虑边中节点荷载插值
+        '''添加单元面荷载，按 e_type 选 ESRFC / FP
+
+        .. deprecated::
+            改用 :meth:`create_esrfc_load` / :meth:`create_fp_load`，
+            它们的字段与命令流一一对应。
 
         Args:
             entity (str): 单元编号
@@ -902,19 +1016,8 @@ class LoadCase:
         Raises:
             RuntimeError: 添加失败时抛出异常
         '''
-        if e_type.strip().upper() == "FP":
-            ok, err = osis_load_fluid_pressure(
-                "FP", self.name, entity, plane, direction,
-                coord_type, p1, p2, p3, p4
-            )
-        else:
-            ok, err = osis_load_surface_load(
-                e_type, self.name, entity, plane, direction,
-                coord_type, p1, p2, p3, p4
-            )
-        if not ok:
-            raise RuntimeError(f"添加单元面荷载到工况 {self.name} 失败: {err}")
-        return self.refresh()
+        method = self.create_fp_load if e_type.strip().upper() == "FP" else self.create_esrfc_load
+        return method(entity, plane, direction, coord_type, p1, p2, p3, p4)
 
     def create_surface_load_vector(
             self,
@@ -960,13 +1063,19 @@ class LoadCase:
             )
         return self.refresh()
 
-    def create_plane_load(
+    def create_plane(
             self,
             planar_load_name: str,
             elem_type: str,
-            p1: tuple[float, float, float] = (0.0, 0.0, 0.0),
-            p2: tuple[float, float, float] = (1.0, 0.0, 0.0),
-            p3: tuple[float, float, float] = (0.0, 1.0, 0.0),
+            p1x: float = 0.0,
+            p1y: float = 0.0,
+            p1z: float = 0.0,
+            p2x: float = 1.0,
+            p2y: float = 0.0,
+            p2z: float = 0.0,
+            p3x: float = 0.0,
+            p3y: float = 1.0,
+            p3z: float = 0.0,
             tolerance: float = 0.0,
             load_position: Literal[0, 1] = 1,
             elem_group: str = "",
@@ -975,16 +1084,19 @@ class LoadCase:
             projection: Literal["NoProjection", "LoadDir", "LoadPlane"] = "NoProjection",
             copy_op: Literal[0, 1] = 0,
             copy_dir: Literal["X", "Y", "Z"] = "X",
-            copies: list | None = None,
+            *copies: float,
     ) -> LoadCase:
         '''布置平面荷载（需先由 osis_planar_load_* 定义平面荷载）
+
+        字段顺序与命令流一致：三个点坐标展平成 9 列，复制参数按
+        [次数, 距离] 成对跟在最后。
 
         Args:
             planar_load_name (str): 定义的平面荷载名称，由 PlanarLoad 定义
             elem_type (str): 要加载平面荷载的单元类型
-            p1 (tuple): 加载平面原点在整体坐标系中的坐标 (x, y, z)
-            p2 (tuple): 平面坐标系x轴上的任意点在整体坐标系中的坐标 (x, y, z)
-            p3 (tuple): 平面坐标系x-y平面上任意点在整体坐标系中的坐标 (x, y, z)
+            p1x, p1y, p1z (float): 加载平面原点在整体坐标系中的坐标
+            p2x, p2y, p2z (float): 平面坐标系x轴上的任意点在整体坐标系中的坐标
+            p3x, p3y, p3z (float): 平面坐标系x-y平面上任意点在整体坐标系中的坐标
             tolerance (float): 决定平面坐标系坐标的容许误差
             load_position (int): 加载对象
                 * 1 = 加载平面上的单元
@@ -1005,10 +1117,71 @@ class LoadCase:
                 * 1 = 复制
                 * 0 = 不复制
             copy_dir (str): 复制方向，X、Y、Z
+            *copies (float): 复制的次数与距离，成对给出 [次数, 距离]
+
+        Returns:
+            更新后的 LoadCase 对象
+
+        Raises:
+            ValueError: load_position = 0 未填 elem_group，或 copies 参数不成对
+            RuntimeError: 布置失败时抛出异常
+        '''
+        if load_position == 0 and not elem_group:
+            raise ValueError("load_position = 0（按单元组加载）时必须指定 elem_group")
+        if copy_op == 1 and len(copies) % 2:
+            raise ValueError(f"copies 必须成对给出 [次数, 距离]，当前为 {len(copies)} 个")
+
+        ok, err = osis_load_plane(
+            "Plane", self.name, planar_load_name, elem_type,
+            p1x, p1y, p1z, p2x, p2y, p2z, p3x, p3y, p3z,
+            tolerance, load_position, elem_group, load_surface,
+            direction, projection, copy_op, copy_dir, list(copies),
+        )
+        if not ok:
+            raise RuntimeError(f"布置平面荷载 {planar_load_name} 到工况 {self.name} 失败: {err}")
+        return self.refresh()
+
+    def create_plane_load(
+            self,
+            planar_load_name: str,
+            elem_type: str,
+            p1: tuple[float, float, float] = (0.0, 0.0, 0.0),
+            p2: tuple[float, float, float] = (1.0, 0.0, 0.0),
+            p3: tuple[float, float, float] = (0.0, 1.0, 0.0),
+            tolerance: float = 0.0,
+            load_position: Literal[0, 1] = 1,
+            elem_group: str = "",
+            load_surface: str = "",
+            direction: Literal["SurfaceN", "ElementN", "GlobalX", "GlobalY", "GlobalZ"] = "SurfaceN",
+            projection: Literal["NoProjection", "LoadDir", "LoadPlane"] = "NoProjection",
+            copy_op: Literal[0, 1] = 0,
+            copy_dir: Literal["X", "Y", "Z"] = "X",
+            copies: list | None = None,
+    ) -> LoadCase:
+        '''布置平面荷载（点坐标用元组给）
+
+        .. deprecated::
+            改用 :meth:`create_plane`，它的字段与命令流一一对应。
+
+        Args:
+            planar_load_name (str): 定义的平面荷载名称，由 PlanarLoad 定义
+            elem_type (str): 要加载平面荷载的单元类型
+            p1 (tuple): 加载平面原点在整体坐标系中的坐标 (x, y, z)
+            p2 (tuple): 平面坐标系x轴上的任意点在整体坐标系中的坐标 (x, y, z)
+            p3 (tuple): 平面坐标系x-y平面上任意点在整体坐标系中的坐标 (x, y, z)
+            tolerance (float): 决定平面坐标系坐标的容许误差
+            load_position (int): 加载对象
+                * 1 = 加载平面上的单元
+                * 0 = 单元组
+            elem_group (str): 单元组名称，load_position = 0 时必填
+            load_surface (str): 实体单元加载面（1~6），平面单元无用填 ""
+            direction (str): 平面荷载加载方向
+            projection (str): 投影选项
+            copy_op (int): 是否复制
+            copy_dir (str): 复制方向，X、Y、Z
             copies (list): 复制的次数与距离，支持两种形式：
                 * 分组：[[CopyCount1, CopyDistance1], ...]
                 * 平铺：[CopyCount1, CopyDistance1, ...]
-                每组包含2个参数：复制的次数, 复制的距离
 
         Returns:
             更新后的 LoadCase 对象
@@ -1017,20 +1190,13 @@ class LoadCase:
             ValueError: load_position = 0 未填 elem_group，或 copies 参数数量不成对
             RuntimeError: 布置失败时抛出异常
         '''
-        if load_position == 0 and not elem_group:
-            raise ValueError("load_position = 0（按单元组加载）时必须指定 elem_group")
-
         flat_copies = _flatten_params(copies, 2, "copies") if copy_op == 1 else []
-
-        ok, err = osis_load_plane(
-            "Plane", self.name, planar_load_name, elem_type,
-            p1[0], p1[1], p1[2], p2[0], p2[1], p2[2], p3[0], p3[1], p3[2],
+        return self.create_plane(
+            planar_load_name, elem_type,
+            *p1, *p2, *p3,
             tolerance, load_position, elem_group, load_surface,
-            direction, projection, copy_op, copy_dir, flat_copies,
+            direction, projection, copy_op, copy_dir, *flat_copies,
         )
-        if not ok:
-            raise RuntimeError(f"布置平面荷载 {planar_load_name} 到工况 {self.name} 失败: {err}")
-        return self.refresh()
 
     # ── 荷载删除 ──────────────────────────────
 
@@ -1313,6 +1479,16 @@ class TendonPropManager(BasicManager):
         """查询钢束特性被谁引用"""
         return get_references("TendonProp", name=name)
 
+    #: 张拉方法 → 面积输入方式 → 创建方法（命令流里是连着的两个类型字段）
+    CREATORS = Dispatch(
+        "s_type",
+        {
+            "IN": Dispatch("area", {"0": "create_in_custom", "1": "create_in"}),
+            "EX": Dispatch("area", {"0": "create_ex_custom", "1": "create_ex"}),
+            "PRE": Dispatch("area", {"0": "create_pre_custom", "1": "create_pre"}),
+        },
+    )
+
     def create(
         self,
         name: str,
@@ -1322,7 +1498,7 @@ class TendonPropManager(BasicManager):
         *args: Any,
         **kwargs: Any,
     ) -> TendonProp:
-        """创建钢束特性（便捷入口，内部转发到对应 create_* 方法）
+        """创建钢束特性（便捷入口，内部按 :attr:`CREATORS` 转发到对应 create_* 方法）
 
         type 决定张拉方法（IN/EX/PRE），area 决定面积输入方式：
             * 0 = 用户输入面积
@@ -1373,16 +1549,10 @@ class TendonPropManager(BasicManager):
             raise ValueError(
                 f"非法 area: {area!r}，支持: 0=用户输入面积, 1=按规范输入面积"
             )
-
-        _creator = {
-            ("IN",  0): self.create_in_custom,
-            ("IN",  1): self.create_in,
-            ("EX",  0): self.create_ex_custom,
-            ("EX",  1): self.create_ex,
-            ("PRE", 0): self.create_pre_custom,
-            ("PRE", 1): self.create_pre,
-        }
-        return _creator[(type_key, area)](name, mat, *args, **kwargs)
+        return dispatch_call(
+            self, self.CREATORS, type_key, area, *args,
+            ctx=(name, mat), field="s_type", **kwargs,
+        )
 
     def create_in(
         self,
@@ -1752,6 +1922,13 @@ class TendonShapeManager(BasicManager):
         """查询钢束形状被谁引用"""
         return get_references("TendonShape", name=name)
 
+    #: 形状定义类型 → 创建方法
+    CREATORS = {
+        "SPL3D": "create_spl3d",
+        "ARC3D": "create_arc3d",
+        "ARC2D": "create_arc2d",
+    }
+
     def create(
         self,
         name: str,
@@ -1795,17 +1972,10 @@ class TendonShapeManager(BasicManager):
             >>> # 2D 圆弧（距离参考）
             >>> tendon_manager.shape.create("N3", 2, "ARC2D", "15-4", "主梁单元",e_type=0, param=[0, "sv", 0, "pl"])
         """
-        _creator = {
-            "SPL3D": self.create_spl3d,
-            "ARC3D": self.create_arc3d,
-            "ARC2D": self.create_arc2d,
-        }
-        type_key = layout_type.upper()
-        if type_key not in _creator:
-            raise ValueError(
-                f"未知钢束形状类型: {type!r}，支持: {', '.join(_creator)}"
-            )
-        return _creator[type_key](name, n_num, prop, element_group, *args, **kwargs)
+        return dispatch_call(
+            self, self.CREATORS, layout_type, *args,
+            ctx=(name, n_num, prop, element_group), field="layout_type", **kwargs,
+        )
 
     def create_spl3d(
         self,

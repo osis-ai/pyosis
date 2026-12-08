@@ -36,6 +36,7 @@ from ..core.basic_manager import BasicManager
 from ..core.batch import batch_state
 from ..core.enums import BoundaryType, boundary_type_name, constraints_to_dict
 from ..core.normalize import as_no, as_name
+from ..core.dispatch import Dispatch, WithType, call as dispatch_call
 from .interface import (
     osis_boundary_general,
     osis_boundary_elstcspt,
@@ -525,31 +526,28 @@ class LinkPropManager:
     属性按名称索引，没有查询接口；create 按 Type 分发到对应模型。
     """
 
+    #: 连接属性类型 → 创建方法
+    CREATORS = {
+        "BW": "create_bw",
+        "MAXWELL": "create_maxwell",
+        "KV": "create_kv",
+        "KVM": "create_kvm",
+    }
+
     def create(self, index: str, type: str, *args: Any, **kwargs: Any) -> None:
-        '''创建或修改非线性连接属性（便捷入口，按 Type 分发）
+        '''创建或修改非线性连接属性（便捷入口，按 :attr:`CREATORS` 分发）
 
         Args:
             index: 属性名称
             type: BW / MAXWELL / KV / KVM
-            *args: 按命令流顺序传给对应模型的参数
+            *args: 类型字段之后的命令流字段
             **kwargs: 对应模型的命名参数
 
         Raises:
             ValueError: 未知 Type
             RuntimeError: 创建失败时抛出
         '''
-        _creator = {
-            "BW": self.create_bw,
-            "MAXWELL": self.create_maxwell,
-            "KV": self.create_kv,
-            "KVM": self.create_kvm,
-        }
-        type_key = str(type).strip().upper()
-        if type_key not in _creator:
-            raise ValueError(
-                f"未知非线性连接属性类型: {type!r}，支持: {', '.join(_creator)}"
-            )
-        return _creator[type_key](index, *args, **kwargs)
+        return dispatch_call(self, self.CREATORS, type, *args, ctx=(index,), **kwargs)
 
     def create_bw(self, index: str, k: float, fy: float, r: float, s: int,
                   a: float, b: float) -> None:
@@ -860,15 +858,42 @@ class BoundaryManager(BasicManager):
         return get_references("Boundary", no=no)
 
     # ── 增删改 ────────────────────────────────
+
+    #: 边界类型 → 创建方法；单向弹性连接再按命令流的 SubType 字段分两种字段形态
+    CREATORS: dict[str, Any] = {
+        "GENERAL": "create_general",
+        "MSTSLV": "create_master_slave",
+        "RELEASE": "create_release",
+        "ELSTCSPT": "create_elstcspt",
+        "GES": "create_general_elstcspt",
+        "RIGID": "create_rigid",
+        "SECF": "create_section_factor",
+        "GLINK": "create_glink",
+        "UNISPT": "create_unispt",
+        "UNILNK": Dispatch(
+            "sub_type",
+            {
+                "T": WithType("create_unilnk_tn"),
+                "N": WithType("create_unilnk_tn"),
+                "ML": WithType("create_unilnk_ml"),
+            },
+        ),
+        "LELNK": "create_lelnk",
+        "SOILSPRING": "create_soilspring",
+        "SURFSPT": "create_surf_spt",
+    }
+
     def create(self, no: int | None, type: str, *args: Any, **kwargs: Any) -> Boundary:
-        """创建边界（便捷入口，内部转发到对应 create_* 方法）
+        """创建边界（便捷入口，内部按 :attr:`CREATORS` 转发到对应 create_* 方法）
+
+        类型字段之后的字段原样作为位置实参传给目标方法，与命令流一一对应。
 
         Args:
             no: 边界编号，None 则自动分配
             type: 边界类型，"GENERAL" / "MSTSLV" / "RELEASE" /
                   "ELSTCSPT" / "GES" / "RIGID" / "SECF" / "GLINK" /
                   "UNISPT" / "UNILNK" / "LELNK" / "SOILSPRING" / "SURFSPT"
-            *args: 按位置传给对应 create_* 的参数
+            *args: 类型字段之后的命令流字段
             **kwargs: 按关键字传给对应 create_* 的参数
 
         Raises:
@@ -880,27 +905,7 @@ class BoundaryManager(BasicManager):
             >>> boundary_manager.create(1, "MSTSLV", node=10)
             >>> boundary_manager.create(2, "RIGID", node_i=5)
         """
-        _creator = {
-            "GENERAL": self.create_general,
-            "MSTSLV": self.create_master_slave,
-            "RELEASE": self.create_release,
-            "ELSTCSPT": self.create_elstcspt,
-            "GES": self.create_general_elstcspt,
-            "RIGID": self.create_rigid,
-            "SECF": self.create_section_factor,
-            "GLINK": self.create_glink,
-            "UNISPT": self.create_unispt,
-            "UNILNK": self.create_unilnk,
-            "LELNK": self.create_lelnk,
-            "SOILSPRING": self.create_soilspring,
-            "SURFSPT": self.create_surf_spt,
-        }
-        type_key = type.upper()
-        if type_key not in _creator:
-            raise ValueError(
-                f"未知边界类型: {type!r}，支持: {', '.join(_creator)}"
-            )
-        return _creator[type_key](no, *args, **kwargs)
+        return dispatch_call(self, self.CREATORS, type, *args, ctx=(no,), **kwargs)
 
     def create_general(
         self,
@@ -1328,6 +1333,72 @@ class BoundaryManager(BasicManager):
             raise RuntimeError(f"创建单向弹性支承 {no} 失败: {err}")
         return self.get(no)  # type: ignore[return-value]
 
+    def create_unilnk_tn(
+        self,
+        no: int | None,
+        sub_type: Literal["T", "N"],
+        val: float,
+        node_i: int,
+        node_j: int,
+    ) -> Boundary:
+        '''创建单向弹性连接（SubType = T 仅受拉 / N 仅受压）
+
+        Args:
+            no: 边界编号，None 时自动分配
+            sub_type: T = 仅受拉，N = 仅受压
+            val: 刚度
+            node_i: 起始节点
+            node_j: 终止节点
+
+        Returns:
+            Boundary 对象
+
+        Notes:
+            不适用动力分析。
+        '''
+        if no is None:
+            no = self._next_no()
+        ok, err = osis_boundary_unilnk(no, "UNILNK", sub_type, val, node_i, node_j)
+        if not ok:
+            raise RuntimeError(f"创建单向弹性连接 {no} 失败: {err}")
+        return self.get(no)  # type: ignore[return-value]
+
+    def create_unilnk_ml(
+        self,
+        no: int | None,
+        sub_type: Literal["ML"] = "ML",
+        dof: int = 1,
+        val: float = 0.0,
+        node_i: int = 0,
+        node_j: int = 0,
+        beta: float = 0.0,
+    ) -> Boundary:
+        '''创建单向弹性连接（SubType = ML 多折线）
+
+        Args:
+            no: 边界编号，None 时自动分配
+            sub_type: 固定为 ML
+            dof: 自由度
+            val: 刚度
+            node_i: 起始节点
+            node_j: 终止节点
+            beta: 多折线参数
+
+        Returns:
+            Boundary 对象
+
+        Notes:
+            不适用动力分析。
+        '''
+        if no is None:
+            no = self._next_no()
+        ok, err = osis_boundary_unilnk_ml(
+            no, "UNILNK", sub_type, dof, val, node_i, node_j, beta
+        )
+        if not ok:
+            raise RuntimeError(f"创建单向弹性连接 {no} 失败: {err}")
+        return self.get(no)  # type: ignore[return-value]
+
     def create_unilnk(
         self,
         no: int | None,
@@ -1335,6 +1406,10 @@ class BoundaryManager(BasicManager):
         *args: Any,
     ) -> Boundary:
         '''创建单向弹性连接
+
+        .. deprecated::
+            改用 :meth:`create_unilnk_tn` / :meth:`create_unilnk_ml`，
+            它们的字段与命令流一一对应。
 
         按 SubType 分发：
             * T / N：args = (val, node_i, node_j)
@@ -1355,20 +1430,10 @@ class BoundaryManager(BasicManager):
             no = self._next_no()
         sub = str(sub_type).upper()
         if sub == "ML":
-            dof, val, node_i, node_j, beta = args
-            ok, err = osis_boundary_unilnk_ml(
-                no, "UNILNK", "ML", dof, val, node_i, node_j, beta
-            )
-        elif sub in ("T", "N"):
-            val, node_i, node_j = args
-            ok, err = osis_boundary_unilnk(
-                no, "UNILNK", sub, val, node_i, node_j
-            )
-        else:
-            raise ValueError(f"未知单向弹性连接类型: {sub_type!r}，支持: T, N, ML")
-        if not ok:
-            raise RuntimeError(f"创建单向弹性连接 {no} 失败: {err}")
-        return self.get(no)  # type: ignore[return-value]
+            return self.create_unilnk_ml(no, "ML", *args)
+        if sub in ("T", "N"):
+            return self.create_unilnk_tn(no, sub, *args)
+        raise ValueError(f"未知单向弹性连接类型: {sub_type!r}，支持: T, N, ML")
 
     def create_lelnk(
         self,

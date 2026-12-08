@@ -20,6 +20,7 @@ from ..core.basic_manager import BasicManager
 from ..core.batch import batch_state
 from ..core.enums import ElementType, element_type_name
 from ..core.normalize import as_no
+from ..core.dispatch import call as dispatch_call
 from .interface import (
     osis_element_beam3d,
     osis_element_truss,
@@ -672,13 +673,23 @@ class ElementManager(BasicManager):
         return get_references("Element", no=no)
 
     # ── 增删改 ────────────────────────────────
+
+    #: 单元类型 → 创建方法
+    CREATORS = {
+        "BEAM3D": "create_beam3d",
+        "TRUSS": "create_truss",
+        "SPRING": "create_spring",
+        "CABLE": "create_cable",
+        "SHELL": "create_shell",
+    }
+
     def create(self, no: int | None, type: str, *args: Any, **kwargs: Any) -> Element:
-        """创建单元（便捷入口，内部转发到对应 create_* 方法）
+        """创建单元（便捷入口，内部按 :attr:`CREATORS` 转发到对应 create_* 方法）
 
         Args:
             no: 单元编号，None 则自动分配
             type: 单元类型，"BEAM3D" / "TRUSS" / "SPRING" / "CABLE" / "SHELL"
-            *args: 按位置传给对应 create_* 的参数
+            *args: 类型字段之后的命令流字段
             **kwargs: 按关键字传给对应 create_* 的参数
 
         Raises:
@@ -689,19 +700,7 @@ class ElementManager(BasicManager):
             >>> element_manager.create(None, "BEAM3D", 1, 2, mat=1, sec1=1, sec2=1)
             >>> element_manager.create(10, "TRUSS", 1, 2, 1, 1, 1)
         """
-        _creator = {
-            "BEAM3D": self.create_beam3d,
-            "TRUSS": self.create_truss,
-            "SPRING": self.create_spring,
-            "CABLE": self.create_cable,
-            "SHELL": self.create_shell,
-        }
-        type_key = type.upper()
-        if type_key not in _creator:
-            raise ValueError(
-                f"未知单元类型: {type!r}，支持: {', '.join(_creator)}"
-            )
-        return _creator[type_key](no, *args, **kwargs)
+        return dispatch_call(self, self.CREATORS, type, *args, ctx=(no,), **kwargs)
 
     def create_beam3d(
         self,

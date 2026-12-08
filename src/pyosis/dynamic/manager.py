@@ -48,6 +48,7 @@ from .transient import (
 )
 from ..core.client import osis_client
 from ..core.basic_manager import BasicManager
+from ..core.dispatch import Dispatch, WithType, call as dispatch_call
 
 @dataclass(frozen=False)
 class LoadToMassLcPara:
@@ -1076,8 +1077,25 @@ class TransientManager:
 class TransOutputManager:
     """时程输出配置管理器（TransOutput 命令族）
 
-    命令流的字段随 ResultType 变化，create 按 ResultType 分发到五种形式。
+    命令流的字段随 ResultType 变化，create 按 :attr:`CREATORS` 分发到五种形式；
+    BEAM 再按 SubType 分内力 / 应力两种字段形态。
     """
+
+    #: ResultType → 创建方法；BEAM 再按命令流的 SubType 字段分两种形态
+    CREATORS: dict[str, Any] = {
+        "U": WithType("create_node_output"),
+        "V": WithType("create_node_output"),
+        "A": WithType("create_node_output"),
+        "BEAM": Dispatch(
+            "sub_type",
+            {
+                "1": WithType("create_beam_stress_output"),
+                "*": WithType("create_beam_force_output"),
+            },
+        ),
+        "TRUSS": WithType("create_truss_output"),
+        "LINK": WithType("create_link_output"),
+    }
 
     def create(
         self,
@@ -1092,53 +1110,102 @@ class TransOutputManager:
             index: 结果名称
             e_type: 0 = 图形函数；当前仅允许 0
             result_type: U/V/A、BEAM、TRUSS、LINK
-            *fields: 其余字段。节点为 (Entity, RefPt, Comp, AnalLC)；
-                BEAM 内力为 (SubType, Entity, Node, Comp, AnalLC)；
-                BEAM 应力为 (SubType, Entity, Node, StressPt, Comp, AnalLC)；
-                TRUSS 为 (SubType, Entity, AnalLC)；
-                LINK 为 (LinkType, Entity, Comp, AnalLC)
+            *fields: 其余字段，与命令流一一对应
 
         Raises:
             ValueError: 未知 ResultType
             RuntimeError: 创建失败时抛出
         '''
-        rt = str(result_type).strip().upper()
+        dispatch_call(
+            self, self.CREATORS, result_type, *fields,
+            ctx=(index, e_type), field="result_type",
+        )
 
-        if rt in ("U", "V", "A"):
-            entity, ref_pt, comp, anal_lc = fields
-            ok, err = osis_trans_output_node(
-                index, e_type, rt, entity, ref_pt, comp, anal_lc
-            )
-        elif rt == "BEAM":
-            sub_type = int(fields[0])
-            if sub_type == 1:
-                entity, node, stress_pt, comp, anal_lc = fields[1:]
-                ok, err = osis_trans_output_beam_stress(
-                    index, e_type, "BEAM", sub_type, entity, node,
-                    stress_pt, comp, anal_lc,
-                )
-            else:
-                entity, node, comp, anal_lc = fields[1:]
-                ok, err = osis_trans_output_beam_force(
-                    index, e_type, "BEAM", sub_type, entity, node, comp, anal_lc
-                )
-        elif rt == "TRUSS":
-            sub_type, entity, anal_lc = fields
-            ok, err = osis_trans_output_truss(
-                index, e_type, "TRUSS", sub_type, entity, anal_lc
-            )
-        elif rt == "LINK":
-            link_type, entity, comp, anal_lc = fields
-            ok, err = osis_trans_output_link(
-                index, e_type, "LINK", link_type, entity, comp, anal_lc
-            )
-        else:
-            raise ValueError(
-                f"未知时程输出类型: {result_type!r}，支持: U, V, A, BEAM, TRUSS, LINK"
-            )
-
+    def create_node_output(
+        self,
+        index: str,
+        e_type: int,
+        result_type: Literal["U", "V", "A"],
+        entity: str,
+        ref_pt: str,
+        comp: str,
+        anal_lc: str,
+    ) -> None:
+        '''节点位移 / 速度 / 加速度时程输出（ResultType = U / V / A）'''
+        ok, err = osis_trans_output_node(
+            index, e_type, result_type, entity, ref_pt, comp, anal_lc
+        )
         if not ok:
-            raise RuntimeError(f"创建时程输出配置 {index} ({rt}) 失败: {err}")
+            raise RuntimeError(f"创建时程输出配置 {index} ({result_type}) 失败: {err}")
+
+    def create_beam_force_output(
+        self,
+        index: str,
+        e_type: int,
+        sub_type: int = 0,
+        entity: str = "",
+        node: str = "",
+        comp: str = "",
+        anal_lc: str = "",
+    ) -> None:
+        '''梁单元内力时程输出（ResultType = BEAM，SubType ≠ 1）'''
+        ok, err = osis_trans_output_beam_force(
+            index, e_type, "BEAM", sub_type, entity, node, comp, anal_lc
+        )
+        if not ok:
+            raise RuntimeError(f"创建时程输出配置 {index} (BEAM) 失败: {err}")
+
+    def create_beam_stress_output(
+        self,
+        index: str,
+        e_type: int,
+        sub_type: int = 1,
+        entity: str = "",
+        node: str = "",
+        stress_pt: str = "",
+        comp: str = "",
+        anal_lc: str = "",
+    ) -> None:
+        '''梁单元应力时程输出（ResultType = BEAM，SubType = 1）'''
+        ok, err = osis_trans_output_beam_stress(
+            index, e_type, "BEAM", sub_type, entity, node,
+            stress_pt, comp, anal_lc,
+        )
+        if not ok:
+            raise RuntimeError(f"创建时程输出配置 {index} (BEAM) 失败: {err}")
+
+    def create_truss_output(
+        self,
+        index: str,
+        e_type: int,
+        result_type: Literal["TRUSS"] = "TRUSS",
+        sub_type: int = 0,
+        entity: str = "",
+        anal_lc: str = "",
+    ) -> None:
+        '''桁架单元时程输出（ResultType = TRUSS）'''
+        ok, err = osis_trans_output_truss(
+            index, e_type, result_type, sub_type, entity, anal_lc
+        )
+        if not ok:
+            raise RuntimeError(f"创建时程输出配置 {index} ({result_type}) 失败: {err}")
+
+    def create_link_output(
+        self,
+        index: str,
+        e_type: int,
+        result_type: Literal["LINK"] = "LINK",
+        link_type: str = "",
+        entity: str = "",
+        comp: str = "",
+        anal_lc: str = "",
+    ) -> None:
+        '''连接单元时程输出（ResultType = LINK）'''
+        ok, err = osis_trans_output_link(
+            index, e_type, result_type, link_type, entity, comp, anal_lc
+        )
+        if not ok:
+            raise RuntimeError(f"创建时程输出配置 {index} ({result_type}) 失败: {err}")
 
     def delete(self, index: str) -> None:
         '''删除时程输出配置'''

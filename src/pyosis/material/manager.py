@@ -27,6 +27,7 @@ from .interface import (
 )
 from ..core import get_references, raise_if_occupied
 from ..core.basic_manager import BasicManager
+from ..core.dispatch import call as dispatch_call
 
 # ──────────────────────────────────────────────
 # 数据类
@@ -190,31 +191,31 @@ class MaterialManager(BasicManager):
         return max(mat_no) + 1
 
     # ── 增删改 ────────────────────────────────
+
+    #: 材料类型 → 创建方法
+    CREATORS = {
+        "CONC": "create_conc",
+        "STEEL": "create_steel",
+        "PRESTRESSED": "create_prestressed",
+        "REBAR": "create_rebar",
+        "CUSTOM": "create_custom",
+    }
+
     def create(self, no: int | None, name: str, type: str, *args: Any, **kwargs: Any) -> Material:
-        """创建材料（便捷入口，内部转发到对应 create_* 方法）
+        """创建材料（便捷入口，内部按 :attr:`CREATORS` 转发到对应 create_* 方法）
 
         Args:
             no: 材料编号，None 则自动生成
             name: 材料名称
             type: 材料类型，"conc"/"steel"/"prestressed"/"rebar"/"custom"
-            *args: 按位置传给对应 create_* 的参数
+            *args: 类型字段之后的命令流字段
             **kwargs: 按关键字传给对应 create_* 的参数
 
         Raises:
             ValueError: 未知的 type
             RuntimeError: 创建失败
         """
-        _creator = {
-            "CONC": self.create_conc,
-            "STEEL": self.create_steel,
-            "PRESTRESSED": self.create_prestressed,
-            "REBAR": self.create_rebar,
-            "CUSTOM": self.create_custom,
-        }
-        type_key = str(type).strip().upper()
-        if type_key not in _creator:
-            raise ValueError(f"未知材料类型: {type!r}，支持: {', '.join(_creator)}")
-        return _creator[type_key](no, name, *args, **kwargs)
+        return dispatch_call(self, self.CREATORS, type, *args, ctx=(no, name), **kwargs)
 
     def create_conc(
         self,
