@@ -256,6 +256,15 @@ def test_concrete_strength_table():
     assert STRENGTH[30] == (20.1, 2.01)
 
 
+def test_concrete_grade_follows_girder_material():
+    # 新增一个没给主梁用的高等级混凝土，主梁等级不跟着变
+    model = _model()
+    conc = next(m for m in model.materials.values() if (m.get("kind") or "").upper() == "CONC")
+    model.materials[max(model.materials) + 1] = {**conc, "name": "C80", "grade": "C80"}
+    assert quantities(model)["concrete_grade"] == 55
+    assert {"group": "材料配筋", "name": "主梁混凝土等级", "value": "C55", "unit": ""} in snapshot(model)
+
+
 def test_girder_elements_by_geometry():
     nodes = [[1, 0, 0, 0], [2, 10, 0, 0], [3, 10, 0, -8]]
     elements = [[1, 1, 2], [2, 2, 3]]

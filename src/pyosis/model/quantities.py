@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import math
 import re
+from collections import Counter
 from typing import Any
 
 from .schema import Model
@@ -1715,16 +1716,24 @@ def quantities(model: Model) -> dict[str, Any]:
 
 
 def _concrete_grade(model: Model) -> int | None:
-    grades = []
-    for m in model.materials.values():
+    """主梁混凝土等级：主梁单元(按几何认，同 girder_elements)用得最多的混凝土；认不出主梁时取最高的混凝土等级。"""
+    from ..result.mechanics import girder_elements
+
+    grades: dict[int, int] = {}
+    for no, m in model.materials.items():
         if (m.get("kind") or "").upper() != "CONC":
             continue
         grade = m.get("grade") or m.get("name") or ""
         if isinstance(grade, str):
             match = re.fullmatch(r"C(\d+)", grade.strip())
             if match:
-                grades.append(int(match.group(1)))
-    return max(grades) if grades else None
+                grades[no] = int(match.group(1))
+    if not grades:
+        return None
+    beams = _beams(model)
+    girder, _ = girder_elements([[no, *xyz] for no, xyz in model.nodes.items()], beams)
+    used = Counter(b["mat"] for b in beams if b["no"] in girder and b["mat"] in grades)
+    return grades[used.most_common(1)[0][0]] if used else max(grades.values())
 
 
 def _load_targets(model: Model) -> dict[str, list[list[Any]]]:
@@ -1757,7 +1766,7 @@ _PARAMS = (
     ("截面尺寸", "支点腹板厚", "tw_support", "mm", 1000),
     ("截面尺寸", "翼缘端部厚", "flange_tip", "mm", 1000),
     ("截面尺寸", "梁宽", "beam_width", "m", 1),
-    ("材料配筋", "主梁混凝土等级", "concrete_grade", "C", 1),
+    ("材料配筋", "主梁混凝土等级", "concrete_grade", "", 1),
     ("用量经济", "混凝土折算厚度", "concrete_ratio", "m³/m²", 1),
     ("用量经济", "平均截面面积", "section_area_avg", "m²", 1),
     ("用量经济", "纵向预应力钢材", "pst_steel_kg_per_m", "kg/m", 1),
@@ -1801,7 +1810,9 @@ def snapshot(model: Model) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     for cat, name, key, unit, k in _PARAMS:
         v = params.get(key)
-        if isinstance(v, (int, float)) and not isinstance(v, bool):
+        if key == "concrete_grade" and isinstance(v, int):
+            rows.append({"group": cat, "name": name, "value": f"C{v}", "unit": ""})  # 等级写成 C55，不是 55 C
+        elif isinstance(v, (int, float)) and not isinstance(v, bool):
             rows.append({"group": cat, "name": name, "value": _round(v * k), "unit": unit})
     if spans := params.get("span_lengths"):
         rows.insert(
