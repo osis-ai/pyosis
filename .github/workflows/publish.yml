@@ -20,7 +20,7 @@ jobs:
     - name: Set up Python
       uses: actions/setup-python@v5
       with:
-        python-version: '3.x'
+        python-version: '3.13'  # Use prebuilt h5py wheels on the release runner
 
     - name: Install dependencies
       run: |
