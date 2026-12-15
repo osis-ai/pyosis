@@ -24,7 +24,7 @@ from typing import Iterable
 # sys.path[0] 是本文件所在目录,`pyosis` 会被 site-packages 里 pip 装的那份
 # 旧副本先解析掉,本仓库的改动一律不生效。这里把本仓库的 src 顶到最前。
 _SRC_ROOT = Path(__file__).resolve().parents[2]
-if (_SRC_ROOT / "pyosis" / "__init__.py").is_file():
+if __name__ == "__main__" and not __package__ and (_SRC_ROOT / "pyosis" / "__init__.py").is_file():
     _src = str(_SRC_ROOT)
     if _src in sys.path:
         sys.path.remove(_src)

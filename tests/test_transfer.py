@@ -15,6 +15,17 @@ from pyosis.transfer.out_to_python import _read_out_text
 from pyosis.transfer.parser import parse_text
 
 
+def test_import_preserves_runner_search_path(monkeypatch):
+    # Broker 导入求解器后会用工程目录替换 sys.path[0]，原有依赖目录不能被挪到首位。
+    import runpy
+    from pyosis.transfer import out_to_python
+
+    paths = ["runner", *sys.path]
+    monkeypatch.setattr(sys, "path", paths.copy())
+    runpy.run_path(out_to_python.__file__)
+    assert sys.path == paths
+
+
 def _gen(text: str):
     return generate_lines(parse_text(text))
 
