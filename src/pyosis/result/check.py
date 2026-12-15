@@ -1,9 +1,4 @@
-"""规范验算结果——/output 命令流 + txt 解析
-
-验算结果尚无 HTTP 路由，本模块是当前唯一可用的取数方式，也是 pyosis 里最后一处
-走 /output 的地方。路由就绪后删除——除了验算本身，还需要一个「列出有哪些验算项」
-的路由，用来替掉 ResultManager.check_all 扫描项目目录 Check/*.lcc 的做法。
-"""
+"""旧版 OSIS 5.1 在线工程的验算导出兼容路径。5.2 见 hdf_checks.py。"""
 from itertools import islice
 from pathlib import Path
 from typing import Literal
@@ -100,7 +95,7 @@ def osis_check_result(
                         "RC施工阶段正截面压应力验算",
                         "RC施工阶段中性轴处主拉应力验算",
                         "RC施工阶段受拉钢筋拉应力验算"],
-    strCheckName: str) -> tuple[bool, str, pd.DataFrame]:       # todo: 该函数日后需要修改成从OSIS的HDF5里导出
+    strCheckName: str) -> tuple[bool, str, pd.DataFrame]:
     '''
     验算结果导出
 

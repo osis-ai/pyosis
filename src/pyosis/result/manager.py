@@ -1,31 +1,40 @@
-"""结果管理器
-
-结果只有一条取数路径:PySolver 的 HTTP 路由（见 routes.py），有头/无头模式共用。
-每个物理结果类型对应一个语义方法,返回 pandas DataFrame。
-
-规范验算尚无路由,是唯一还走 /output 命令流的部分（见 check.py）。
-"""
+"""OSIS 5.2 读取本地 HDF5，保留已识别的 5.1 在线工程兼容路径。"""
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Literal
 
 import pandas as pd
 
-from . import routes
-# 隔离区:验算待 HTTP 路由补齐后连同 check.py 一并删除
+from . import hdf, routes
 from .check import osis_check_result
 
 
 class ResultManager:
-    """结果管理器
+    """指定工程目录、.sis 或 .h5 可完全离线读取。不指定时仅向 OSIS 查询当前工程目录。"""
 
-    统一管理荷载工况结果、包络结果、规范验算结果的导出。
-    所有方法返回 pandas DataFrame，便于后续数据分析和可视化。
-    """
+    def __init__(self, project_dir: str | Path | None = None):
+        self._project_dir = project_dir
 
-    # ═══════════════════════════════════════════
-    # 结果查询（HTTP 路由，唯一数据源）
-    # ═══════════════════════════════════════════
+    def _path(self, project_dir=None):
+        project = self._project_dir if project_dir is None else project_dir
+        if project is None:
+            from ..project import interface
+            project = interface.get_project_directory()
+            if not project:
+                raise RuntimeError("获取项目目录失败，请检查 OSIS 是否已登录")
+        root = Path(project)
+        if root.suffix.lower() == '.h5':
+            return root
+        if root.suffix.lower() == '.sis':
+            root = root.with_suffix('')
+        path = root / 'ResultHdf' / 'project.h5'
+        # 只对明确的旧版在线工程保留原路径。新版缺文件、损坏或未提交都不回退。
+        if project_dir is None and self._project_dir is None and not path.exists() and (root / 'OSIS.out').is_file():
+            with (root / 'OSIS.out').open('rb') as stream:
+                if b'VERSION: 5.01' in stream.read(128):
+                    return None
+        return path
 
     def node_displacement(
         self,
@@ -34,14 +43,9 @@ class ResultManager:
     ) -> pd.DataFrame:
         """查询求解后节点位移
 
-        走 /GetAllNodeDisplacement、/GetNodeDisplacementByNames 端点，
-        优先从结果文件读，文件失败回落内存。
-
         Args:
             name: 工况名（str 或 list[str]）；None 时返回全部工况。
-                包络/并发名需服务端支持后才能解析，目前传入只会得到空表。
             strict: 显式指定 name 却一行都没查到时报错（默认只告警）。
-                名字写错与「包络名但服务端尚未支持」目前无法区分，都会是空结果。
 
         Returns:
             结果 DataFrame（列: loadCase, source, no, ux, uy, uz, rx, ry, rz, rw）
@@ -49,6 +53,8 @@ class ResultManager:
         Raises:
             RuntimeError: 查询失败，或 strict=True 时名字查不到
         """
+        if (path := self._path()) is not None:
+            return hdf.query(path, 'node_disp', name, strict)
         return routes.node_displacement_df(name, strict)
 
     def element_force(
@@ -58,12 +64,8 @@ class ResultManager:
     ) -> pd.DataFrame:
         """查询求解后单元内力
 
-        走 /GetAllElementForce、/GetElementForceByNames 端点，
-        优先从结果文件读，文件失败回落内存。
-
         Args:
             name: 工况名（str 或 list[str]）；None 时返回全部工况。
-                包络/并发名需服务端支持后才能解析，目前传入只会得到空表。
             strict: 显式指定 name 却一行都没查到时报错（默认只告警）
 
         Returns:
@@ -72,6 +74,8 @@ class ResultManager:
         Raises:
             RuntimeError: 查询失败，或 strict=True 时名字查不到
         """
+        if (path := self._path()) is not None:
+            return hdf.query(path, 'elem_force', name, strict)
         return routes.element_force_df(name, strict)
 
     def element_stress(
@@ -82,12 +86,8 @@ class ResultManager:
     ) -> pd.DataFrame:
         """查询求解后单元应力
 
-        走 /GetAllElementStress、/GetElementStressByNames 端点，
-        优先从结果文件读，文件失败回落内存。
-
         Args:
             name: 工况名（str 或 list[str]）；None 时返回全部工况。
-                包络/并发名需服务端支持后才能解析，目前传入只会得到空表。
             by_part: False（默认）展平全截面 points；True 展平按截面分块的
                 parts 并额外带 part 列
             strict: 显式指定 name 却一行都没查到时报错（默认只告警）
@@ -99,6 +99,8 @@ class ResultManager:
         Raises:
             RuntimeError: 查询失败，或 strict=True 时名字查不到
         """
+        if (path := self._path()) is not None:
+            return hdf.query(path, 'checkpoint_stress', name, strict, by_part=by_part)
         return routes.element_stress_df(name, by_part=by_part, strict=strict)
 
     def support_reaction(
@@ -108,12 +110,8 @@ class ResultManager:
     ) -> pd.DataFrame:
         """查询求解后支座反力
 
-        走 /GetAllSupportReaction、/GetSupportReactionByNames 端点，
-        优先从结果文件读，文件失败回落内存。
-
         Args:
             name: 工况名（str 或 list[str]）；None 时返回全部工况。
-                包络/并发名需服务端支持后才能解析，目前传入只会得到空表。
             strict: 显式指定 name 却一行都没查到时报错（默认只告警）
 
         Returns:
@@ -122,6 +120,8 @@ class ResultManager:
         Raises:
             RuntimeError: 查询失败，或 strict=True 时名字查不到
         """
+        if (path := self._path()) is not None:
+            return hdf.query(path, 'boundary_react', name, strict)
         return routes.support_reaction_df(name, strict)
 
     def tendon_loss(
@@ -131,9 +131,6 @@ class ResultManager:
     ) -> pd.DataFrame:
         """查询求解后钢束（预应力）损失
 
-        走 /GetAllTendonLoss、/GetTendonLossByNames 端点，
-        优先从结果文件读，文件失败回落内存。
-
         Args:
             name: 工况名（str 或 list[str]）；None 时返回全部工况
             strict: 显式指定 name 却一行都没查到时报错（默认只告警）
@@ -141,11 +138,14 @@ class ResultManager:
         Returns:
             结果 DataFrame（列: loadCase, source, tendon, tendonName, ele,
             position, coord, effP, lostFriction, lostAnchorage, lostThermal,
-            lostElastic, lostRelax, lostCreepShrink, lostTotal）
+            lostElastic, lostRelax, lostCreepShrink, lostTotal, sample）。
+            HDF5 无对应钢束验算表时束名为空。非单元端部测点的单元和位置为空。
 
         Raises:
             RuntimeError: 查询失败，或 strict=True 时名字查不到
         """
+        if (path := self._path()) is not None:
+            return hdf.query(path, 'tendon_loss', name, strict)
         return routes.tendon_loss_df(name, strict)
 
     def modal(
@@ -154,10 +154,6 @@ class ResultManager:
         strict: bool = False,
     ) -> pd.DataFrame:
         """查询模态结果（特征值、周期、频率）
-
-        走 /GetAllModal、/GetModalByNames 端点。模态挂在施工阶段上,不按荷载
-        工况组织,结果名形如 ``_自振模态_<阶段名>``,由服务端从 Result/*.modal
-        枚举,没有单独的列表接口。
 
         Args:
             name: 模态结果名（str 或 list[str]）；None 时返回全部
@@ -170,6 +166,8 @@ class ResultManager:
         Raises:
             RuntimeError: 查询失败，或 strict=True 时名字查不到
         """
+        if (path := self._path()) is not None:
+            return hdf.query(path, 'modal', name, strict)
         return routes.modal_df(name, strict)
 
     def envelope(
@@ -180,10 +178,7 @@ class ResultManager:
     ) -> pd.DataFrame:
         """查询包络结果
 
-        走 /GetAllEnvelope*、/GetEnvelope*ByNames 端点。
-
-        行按 (节点, 分量) 分,值给的是各分量自身极值拼成的包络向量 —— 同一节点的
-        各分量行数值相同,分量列是标签。
+        HDF5 按实际存储槽展开，component 保留原始 slot_name。跨阶段同名时用 阶段::名称。
 
         Args:
             name: 包络名（str 或 list[str]）；None 时返回全部包络
@@ -201,81 +196,43 @@ class ResultManager:
             RuntimeError: 查询失败，或 strict=True 时名字查不到
             ValueError: kind 不是上面四种
         """
+        if (path := self._path()) is not None:
+            return hdf.query(path, 'envelope', name, strict, envelope=kind)
         return routes.envelope_df(name, kind, strict)
 
     # ═══════════════════════════════════════════
-    # 规范验算结果（隔离区:尚无路由）
+    # 规范验算结果
     # ═══════════════════════════════════════════
+
+    def check_names(self) -> list[str]:
+        """列出当前批次已提交的验算表名，不读取表内数值。"""
+        if (path := self._path()) is not None:
+            return hdf.check_names(path)
+        return self._legacy_check_names()
 
     def check(
         self,
-        sheet_type: Literal[
-            "一般", "混凝土", "施工阶段荷载包络"
-        ],
-        check_item: Literal[
-            "正截面抗弯验算",
-            "斜截面抗剪验算",
-            "正截面抗压验算",
-            "PC抗扭验算",
-            "PS正截面短期抗裂验算",
-            "PC正截面长期抗裂验算",
-            "PC顶底板斜截面抗裂验算",
-            "PC腹板斜截面抗裂验算",
-            "裂缝宽度验算",
-            "挠度验算",
-            "PC正截面压应力验算",
-            "PC斜截面主压应力验算",
-            "PC钢束拉应力验算",
-            "PC施工阶段正截面压应力验算",
-            "PC施工阶段正截面拉应力验算",
-            "正截面杭拉/压承载力验算",
-            "PC斜载面抗裂验算",
-            "PC使用阶段正截面压应力验算",
-            "PC使用阶段斜载面主压应力验算",
-            "RC施工阶段正截面压应力验算",
-            "RC施工阶段中性轴处主拉应力验算",
-            "RC施工阶段受拉钢筋拉应力验算",
-        ],
-        check_name: str,
+        sheet_type: str,
+        check_item: str | None = None,
+        check_name: str | None = None,
     ) -> pd.DataFrame:
-        """导出规范验算结果
+        """按完整表名读取一张验算表，也支持原来的三个参数。
 
         Args:
-            sheet_type: 表格名称
-                * 一般
-                * 混凝土
-                * 施工阶段荷载包络
-            check_item: 验算类型
-                * 正截面抗弯验算
-                * 斜截面抗剪验算
-                * 正截面抗压验算
-                * PC抗扭验算
-                * PS正截面短期抗裂验算
-                * PC正截面长期抗裂验算
-                * PC顶底板斜截面抗裂验算
-                * PC腹板斜截面抗裂验算
-                * 裂缝宽度验算
-                * 挠度验算
-                * PC正截面压应力验算
-                * PC斜截面主压应力验算
-                * PC钢束拉应力验算
-                * PC施工阶段正截面压应力验算
-                * PC施工阶段正截面拉应力验算
-                * 正截面杭拉/压承载力验算
-                * PC斜载面抗裂验算
-                * PC使用阶段正截面压应力验算
-                * PC使用阶段斜载面主压应力验算
-                * RC施工阶段正截面压应力验算
-                * RC施工阶段中性轴处主拉应力验算
-                * RC施工阶段受拉钢筋拉应力验算
-            check_name: 验算名称
-
-        Returns:
-            结果 DataFrame
+            sheet_type: check_names() 中的完整表名，或三参数调用中的表格类别。
+            check_item: 三参数调用中的验算项目，如「正截面抗弯验算」。
+            check_name: 三参数调用中的组合名称，可以包含下划线。
 
         Raises:
-            RuntimeError: 导出失败时抛出异常
+            RuntimeError: 本轮没有该表或读取失败。
         """
+        if (check_item is None) != (check_name is None):
+            raise TypeError('check() 需要完整表名，或表格类别、验算项目、组合名称三个参数')
+        name = sheet_type if check_item is None else f'{sheet_type}_{check_item}_{check_name}'
+        if (path := self._path()) is not None:
+            return hdf.checks(path, name)
+        if check_item is None:
+            sheet_type, check_item, check_name = name.split('_', 2)
         ok, err, df = osis_check_result(sheet_type, check_item, check_name)
         if not ok:
             raise RuntimeError(
@@ -285,18 +242,17 @@ class ResultManager:
 
     def check_all(
         self,
-        project_dir: str | None = None,
+        project_dir: str | Path | None = None,
     ) -> dict[str, pd.DataFrame]:
         """全量导出验算结果
 
-        自动扫描项目目录下 Check 文件夹中的所有 .lcc 文件，
-        逐个解析并导出为 DataFrame。
+        一次打开 HDF5，按表名返回本轮已提交的验算表。
 
         Args:
             project_dir: 项目目录路径，不指定时自动从 OSIS 获取
 
         Returns:
-            字典，键为 lcc 文件名，值为对应的验算结果 DataFrame
+            字典，键为验算表名，值为对应的验算结果 DataFrame
 
         Raises:
             RuntimeError: 获取项目目录失败时抛出异常
@@ -306,39 +262,27 @@ class ResultManager:
             >>> for name, df in results.items():
             ...     print(f"{name}: {len(df)} rows")
         """
-        from pathlib import Path
-
-        if project_dir is None:
-            from ..project import interface
-            project_dir = interface.get_project_directory()
-            if not project_dir:
-                raise RuntimeError("获取项目目录失败，请检查 OSIS 是否已登录")
-
-        check_path = Path(project_dir) / "Check"
-        if not check_path.exists():
-            raise RuntimeError(f"Check 目录不存在: {check_path}")
-
-        lcc_files = [f for f in check_path.glob("*.lcc")]
-        if not lcc_files:
-            return {}
-
-        results: dict[str, pd.DataFrame] = {}
-        for lcc_file in lcc_files:
-            filename = lcc_file.stem
-            # 文件名格式: sheetType_checkItem_checkName
-            # 最多分割 3 部分，保留名字中的下划线
-            parts = filename.split("_", 2)
-            if len(parts) != 3:
-                continue  # 跳过格式不正确的文件
-
+        if (path := self._path(project_dir)) is not None:
+            return hdf.checks(path)
+        results = {}
+        for name in self._legacy_check_names():
             try:
-                df = self.check(*parts)
-                results[filename] = df
+                results[name] = self.check(name)
             except RuntimeError:
-                # 跳过导出失败的验算项，继续处理其他文件
+                # 保持 5.1 跳过导出失败表的行为。
                 continue
-
         return results
+
+    @staticmethod
+    def _legacy_check_names() -> list[str]:
+        from ..project import interface
+        directory = interface.get_project_directory()
+        if not directory:
+            raise RuntimeError("获取项目目录失败，请检查 OSIS 是否已登录")
+        check_path = Path(directory) / 'Check'
+        if not check_path.is_dir():
+            raise RuntimeError(f'Check 目录不存在: {check_path}')
+        return [p.stem for p in check_path.glob('*.lcc') if p.stem.count('_') >= 2]
 
     def __repr__(self) -> str:
         return "ResultManager()"

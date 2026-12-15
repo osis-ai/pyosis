@@ -1,4 +1,4 @@
-"""求解结果查询 —— 唯一的取数入口
+"""旧版 OSIS 5.1 兼容查询。5.2 的 ResultManager 使用 hdf.py。
 
 对应 HTTP 端点（优先从结果文件读,文件失败回落内存）:
 - /GetAllNodeDisplacement、/GetNodeDisplacementByNames    节点位移

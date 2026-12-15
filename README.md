@@ -23,8 +23,8 @@ pip install osis-python -i https://pypi.org/simple
 ## 环境要求
 
 - OSIS >= 5.1（转换器和运行时同时兼容 `N`/`Ele`/`Sec` 等缩写命令名）
-- Python >= 3.8
-- pandas（结果导出）
+- Python >= 3.11
+- pandas、NumPy、h5py（结果读取，随包安装）
 - **仅求解器模式（solver-only）** 额外需要含 `osis-headless.exe` 与 `config/` 的求解器运行目录（例如 `D:\OSIS_Solver\Rbin64`）
 
 > `osis_init` 需要许可文件 `osis.lic`（HMAC 签名）才能启动。查找顺序：环境变量 `OSIS_LICENSE_FILE` → `%ProgramData%\OSIS\osis.lic` → 安装目录下的 `osis.lic`。许可向 OSIS 供应方获取。
@@ -291,7 +291,7 @@ engine.display.set_plsm(1)              # 0 = 关，1 = 开
 
 求解完成后，可通过 `engine.result` 查询各类分析结果，所有方法均返回 pandas DataFrame。
 
-结果统一走 PySolver 的 HTTP 路由（`/GetAll*`、`/Get*ByNames`），有界面和无界面模式取的是同一份数据，无需区分模式：
+OSIS 5.2 从 `ResultHdf/project.h5` 直接读取结果。`engine.result` 自动定位当前工程。离线可用 `from pyosis.result import ResultManager` 和 `ResultManager(工程目录)`。详见 [HDF5 数据结构及适用范围](docs/hdf_results.md)。
 
 ```python
 # 节点位移（name 省略则返回全部工况）
@@ -323,25 +323,25 @@ df = engine.result.envelope("基本组合包络", kind="force")
 df = engine.result.element_force("不存在的工况", strict=True)   # 抛 RuntimeError
 ```
 
-包络结果的行按 (节点, 分量) 分，值给的是各分量自身极值拼成的包络向量——同一节点的各分量行数值相同，分量列是标签。`kind="reaction"` 额外带 `extreme`（Min/Max）与 `sys`（边界坐标系号）列。
-
-### 列名从哪来
-
-服务端**不做列名翻译**：它把软件结果表的表头（中文）和数值原样搬过来，翻译成 `ux`/`sxFx` 这类英文键的映射表在 pyosis 这边的 `src/pyosis/result/routes.py`。
-
-所以求解器改了表头时，改一行 Python 重装即可。两种失配的表现：
-
-- 认不出的列 → `UserWarning` 点名，该列跳过，其余照常
-- 必需的列认不出来 → 直接 `RuntimeError`，并打出服务端实际给出的全部表头，照着在 `_COLUMNS` 里补一行即可
+HDF5 包络的 `component` 为文件内的槽名。跨阶段重名时传 `阶段::名称`。普通结果按文件内的分量字典取列。
 
 ### 规范验算结果
 
-验算结果尚无 HTTP 路由，仍走 `/output` 命令流导出：
+`check_all()` 一次读取本轮已提交的验算表。需将表名与验算清单对照，确认是否缺项。
 
 ```python
+# 离线列出验算表，只读取需要的那一张
+from pyosis.result import ResultManager
+
+r = ResultManager(r"D:\bridge\ResultHdf\project.h5")  # 也接受工程目录或 .sis 路径
+for name in r.check_names():
+    if "抗弯" in name:
+        print(r.check(name).head())
+
+# 兼容原有的三参数调用
 df = engine.result.check("混凝土", "正截面抗弯验算", "基本组合")
 
-# 批量导出 Check 文件夹下所有验算结果
+# 批量读取本轮验算结果
 results = engine.result.check_all()
 for name, df in results.items():
     print(f"{name}: {len(df)} 行")

@@ -23,8 +23,8 @@ pip install osis-python -i https://pypi.org/simple
 ## Requirements
 
 - OSIS >= 5.1 (short-form command names like `N`/`Ele`/`Sec` are accepted by both the converter and runtime)
-- Python >= 3.8
-- pandas (result export)
+- Python >= 3.11
+- pandas, NumPy and h5py (installed with the package)
 - **Solver-only mode** additionally requires the solver runtime directory that ships `osis-headless.exe` and `config/` (e.g. `D:\OSIS_Solver\Rbin64`)
 
 > `osis_init` needs a license file (`osis.lic`, HMAC-signed) before anything runs. Search order: the `OSIS_LICENSE_FILE` environment variable, then `%ProgramData%\OSIS\osis.lic`, then `osis.lic` in the install directory. Obtain one from your OSIS vendor.
@@ -292,7 +292,7 @@ engine.display.set_plsm(1)              # 0 = off, 1 = on
 
 After solving, query analysis results through `engine.result`. All methods return pandas DataFrames.
 
-Results go through PySolver's HTTP routes (`/GetAll*`, `/Get*ByNames`); GUI and headless modes read the same data, so no mode distinction is needed:
+OSIS 5.2 reads `ResultHdf/project.h5` directly. Use `engine.result` for the current project or `ResultManager(project_dir)` from `pyosis.result` for offline access. See [HDF5 format and scope](docs/hdf_results.md).
 
 ```python
 # Node displacement (omit name to get every load case)
@@ -325,25 +325,25 @@ df = engine.result.envelope("BasicCombinationEnvelope", kind="force")
 df = engine.result.element_force("no-such-case", strict=True)   # raises RuntimeError
 ```
 
-Envelope rows are keyed by (node, component) and each row carries the envelope vector built from every component's own extreme — rows for different components at the same node hold identical values, and the component column is a label. `kind="reaction"` additionally carries `extreme` (Min/Max) and `sys` (boundary coordinate system number) columns.
-
-### Where column names come from
-
-The server does **not** translate column names: it passes through the software result table's headers (Chinese) and the values as-is. The mapping into English keys such as `ux`/`sxFx` lives on the pyosis side, in `src/pyosis/result/routes.py`.
-
-So when the solver team renames a header, you edit one line of Python and reinstall. Two ways it can mismatch:
-
-- An unrecognized column → `UserWarning` naming it, that column is skipped, the rest is fine
-- A required column gone unrecognized → `RuntimeError`, printing every header the server actually sent; add one line to `_COLUMNS` to match
+HDF5 envelopes expose the stored slot name as `component`. Use `stage::name` for ambiguous names. Ordinary result columns are resolved from the component dictionary.
 
 ### Design Check Results
 
-Design check results have no HTTP route yet and still go through the `/output` command stream:
+`check_all()` returns stored tables from the current committed check run. Compare the returned names with the requested checks to detect missing tables.
 
 ```python
+# List stored checks offline and load an individual table
+from pyosis.result import ResultManager
+
+r = ResultManager(r"D:\bridge\ResultHdf\project.h5")  # also accepts a project directory or .sis path
+for name in r.check_names():
+    if "抗弯" in name:
+        print(r.check(name).head())
+
+# The original three-argument form is still supported
 df = engine.result.check("混凝土", "正截面抗弯验算", "基本组合")
 
-# Batch export all check results from Check folder
+# Read all stored checks in this run
 results = engine.result.check_all()
 for name, df in results.items():
     print(f"{name}: {len(df)} rows")
