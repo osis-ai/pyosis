@@ -669,7 +669,7 @@ class LiveGradeManager(BasicManager):
                 f"未知活载类型: {type!r}，"
                 f"支持: {', '.join(_creator)}"
             )
-        return _creator[type_key](name, code, *args, **kwargs)
+        return _creator[type_key](name, code, type_key, *args, **kwargs)
 
     def create_highway(
         self,
@@ -747,8 +747,6 @@ class LiveGradeManager(BasicManager):
         Raises:
             RuntimeError: 创建失败时抛出异常
         """
-        raise RuntimeError(f"暂不支持创建LiveGrade对象")
-        # TODO 需要修改DB文件grade字段值
         ok, err = osis_livegrade_crowd(name, code, live_load_type, bridge_type, para)
         if not ok:
             raise RuntimeError(f"创建人群荷载等级 {name} 失败: {err}")

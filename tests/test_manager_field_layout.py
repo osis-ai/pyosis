@@ -247,6 +247,22 @@ def test_infl_algo_ref1_manager_emits_two_params():
     CAPTURED.clear()
 
 
+def test_live_grade_create_forwards_type_and_parameters():
+    m = _manager(lvm.LiveGradeManager, get=lambda n: n)
+    with capture(lvm, "osis_livegrade_highway", "osis_livegrade_fatigue", "osis_livegrade_crowd"):
+        m.create("H", "JTGD60_2015", "highway_ii")
+        m.create("F2", "JTGD60_2015", "FATIGUE_II", 12.5)
+        m.create("F3", "JTGD60_2015", "FATIGUE_III")
+        m.create("C", "JTGD60_2015", "CROWD", "BRIDGE_CROWD_WITH", 7.5)
+    assert CAPTURED == [
+        "LiveGrade,H,JTGD60_2015,HIGHWAY_II;",
+        "LiveGrade,F2,JTGD60_2015,FATIGUE_II,12.5;",
+        "LiveGrade,F3,JTGD60_2015,FATIGUE_III;",
+        "LiveGrade,C,JTGD60_2015,CROWD,BRIDGE_CROWD_WITH,7.5;",
+    ], CAPTURED
+    CAPTURED.clear()
+
+
 def test_live_anal_inc_muflag_zero_keeps_first_lane():
     case = lvm.LiveCase(1, "L1", list(lvm.AnalysisType)[0], 0, False, 10)
     case.refresh = lambda: case
