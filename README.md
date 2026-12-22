@@ -291,7 +291,7 @@ engine.display.set_plsm(1)              # 0 = 关，1 = 开
 
 求解完成后，可通过 `engine.result` 查询各类分析结果，所有方法均返回 pandas DataFrame。
 
-OSIS 5.2 从 `ResultHdf/project.h5` 直接读取结果。`engine.result` 自动定位当前工程。离线可用 `from pyosis.result import ResultManager` 和 `ResultManager(工程目录)`。详见 [HDF5 数据结构及适用范围](docs/hdf_results.md)。
+OSIS 5.2 从 `ResultHdf/osisResult.h5` 直接读取结果。`engine.result` 自动定位当前工程。离线可用 `from pyosis.result import ResultManager` 和 `ResultManager(工程目录)`。详见 [HDF5 数据结构及适用范围](docs/hdf_results.md)。
 
 ```python
 # 节点位移（name 省略则返回全部工况）
@@ -333,7 +333,7 @@ HDF5 包络的 `component` 为文件内的槽名。跨阶段重名时传 `阶段
 # 离线列出验算表，只读取需要的那一张
 from pyosis.result import ResultManager
 
-r = ResultManager(r"D:\bridge\ResultHdf\project.h5")  # 也接受工程目录或 .sis 路径
+r = ResultManager(r"D:\bridge\ResultHdf\osisResult.h5")  # 也接受工程目录或 .sis 路径
 for name in r.check_names():
     if "抗弯" in name:
         print(r.check(name).head())

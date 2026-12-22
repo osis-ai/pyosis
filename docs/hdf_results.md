@@ -1,6 +1,6 @@
 # OSIS 5.2 HDF5 结果读取
 
-适用范围为本次实测的 `YIL_ResultStore 2.1.0`。直接读取已落盘的 `ResultHdf/project.h5`。`engine.result` 通过 `GetProjectDirectory` 定位当前工程。指定路径的 `ResultManager` 完全离线，接受工程目录、同名 `.sis` 或单个 `.h5`。无需 `.lcc`、TXT 或已运行的 OSIS。
+直接读取已落盘的 `ResultHdf/osisResult.h5`。`engine.result` 通过 `GetProjectDirectory` 定位当前工程。指定路径的 `ResultManager` 完全离线，接受工程目录、同名 `.sis` 或单个 `.h5`。无需 `.lcc`、TXT 或已运行的 OSIS。
 
 ```python
 from pyosis.result import ResultManager
@@ -15,7 +15,7 @@ for name, df in r.check_all().items():
     print(name, df.attrs['check_run_id'], len(df), (df['结果'] == 'NG').sum())
 ```
 
-读取接口只返回表名或 pandas 数据，不暴露 HDF5 句柄。格式适配在 `result/hdf.py` 和 `result/hdf_checks.py` 中完成。未验证的格式版本会明确报错。
+读取接口只返回表名或 pandas 数据，不暴露 HDF5 句柄。格式适配在 `result/hdf.py` 和 `result/hdf_checks.py` 中完成。
 
 每次查询以只读方式打开文件，返回前释放句柄。多工况传名称列表，验算批量用 `check_all()`。未提交、缺文件、格式不匹配或数据损坏时报错。只有自动定位到带 5.01 标志且无 HDF5 的在线工程才沿用旧接口。升级时同步安装依赖 `h5py`。读端不能单凭 HDF5 判断外部模型输入在求解后是否又被修改。
 
@@ -28,7 +28,7 @@ for name, df in r.check_all().items():
 | `stage_store/{sid}/loadcases/{cid}/results` | 普通结果数组。按 `dictionaries/result_components` 中的分量名定位，保持 N、N·m、m、Pa。`mb` 输出为 `mw`。 |
 | `node_disp`、`boundary_react` | 用阶段 `indices/active_node_membership/node_id` 对齐，以 present 过滤。支座号可不连续。样本的 support_frame 首列为 0，非零坐标系仍需验证。 |
 | `elem_force` | elem_id 和 node_pos 分别给出单元号、节点号。兼容表未输出附加的 tend 分量。 |
-| `checkpoint_stress` | elem_row_index 为阶段活动单元表零基下标。按 mesh/revisions 的单元号和 connectivity_offsets 查两节点梁的 I、J 端。样本 region_id 为 0，点 1～12 是应力点，13、14 为逐分量 Min、Max，极值行各分量可能来自不同点。 |
+| `checkpoint_stress` | elem_row_index 为阶段活动单元表零基下标。用 catalog/stages/{sid}/mesh_rev 定位阶段网格，按 mesh/revisions 的单元号和 connectivity_offsets 查两节点梁的 I、J 端。样本 region_id 为 0，点 1～12 是应力点，13、14 为逐分量 Min、Max，极值行各分量可能来自不同点。 |
 | `part_results` | 解析含应力标签的记录，排除 SignaturePart 快照。labels 有直接字符串数组和 dictionary/indices 两种编码。样本仅覆盖单分块。 |
 | `envelopes/{id}` | 按 slot_ids、offsets 展开 array_core，偏移以行为单位。位移、反力、内力、应力的键宽分别为 1、3、2、4。component 返回 slot_table 的原始槽名，包含有效的 PT 等附加槽。未验证与旧界面展示行一一对应。 |
 | `tendon_loss_samples` | 用 project_tendon_id 与 sample_id 关联 tendon_station_samples，公共端展开多行，额外采样点保留空单元。束名来自本轮钢束验算表，缺表时留空。已核对总损失与六项之和、T 梁 14 束单元范围。各损失项顺序仍待写端确认。 |
