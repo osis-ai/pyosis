@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any
 
 
@@ -11,20 +12,6 @@ def _parse_number(raw: str) -> int | float:
     if f == int(f) and "e" not in s.lower() and "." not in s and "E" not in s:
         return int(f)
     return f
-
-
-def _format_literal(value: Any) -> str:
-    if isinstance(value, float):
-        return repr(value)
-    if isinstance(value, int):
-        return str(value)
-    if isinstance(value, str):
-        escaped = value.replace('"', '\\"')
-        return f'"{escaped}"'
-    if isinstance(value, list):
-        inner = ", ".join(_format_literal(v) for v in value)
-        return f"[{inner}]"
-    return repr(value)
 
 
 class MatrixAccumulator:
@@ -56,21 +43,28 @@ class MatrixAccumulator:
             return
         self.data[indices] = _parse_number(value) if value.strip() else value
 
-    def flush(self) -> str | None:
+    def flush(self) -> tuple[str, MatrixValues] | None:
         if self.name is None or not self.data:
             self._reset()
             return None
-        nested = self._build_nested_list()
-        line = f"engine.matrix({_format_literal(self.name)}, {_format_literal(nested)})"
+        nested = MatrixValues(self.dims, self.data)
+        name = self.name
         self._reset()
-        return line
+        return name, nested
 
     def _reset(self) -> None:
         self.name = None
         self.dims = ()
         self.data = {}
 
-    def _build_nested_list(self) -> list[Any]:
+
+@dataclass(slots=True)
+class MatrixValues:
+    """仅在生成源码时展开；服务器读取快照不根据输入尺寸分配稠密矩阵。"""
+    dims: tuple[int, ...]
+    data: dict[tuple[int, ...], int | float | str]
+
+    def as_list(self) -> list[Any]:
         if not self.data:
             return []
 

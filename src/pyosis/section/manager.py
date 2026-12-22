@@ -291,6 +291,7 @@ class Section:
             offset_value_y: float = 0.0,
             offset_type_z: SectionOffsetZ | Literal["Top", "Center", "Bottom"] = SectionOffsetZ.Center,
             offset_value_z: float = 0.0,
+            offset_reference: str | None = None,
     ) -> None:
         '''设置截面偏移。
 
@@ -305,6 +306,7 @@ class Section:
                 * Center: 居中对齐
                 * Bottom: 底部对齐
             offset_value_z (float): Z方向偏移值（单位：m）
+            offset_reference: 5.2 导出的偏移参考标记（如 Centroid），省略兼容旧版
 
         Note:
             SectionOffsetY.Manual / SectionOffsetZ.Manual 自 4.9.5 起已被系统淘汰，
@@ -314,7 +316,7 @@ class Section:
             RuntimeError: 设置失败时抛出
         '''
         ok, err = osis_section_offset(
-            self.no, str(offset_type_y), offset_value_y, str(offset_type_z), offset_value_z
+            self.no, str(offset_type_y), offset_value_y, str(offset_type_z), offset_value_z, offset_reference
         )
         if not ok:
             raise RuntimeError(f"设置截面 {self.no} 偏移失败: {err}")

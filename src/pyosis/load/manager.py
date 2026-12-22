@@ -1614,13 +1614,14 @@ class TendonPropManager(BasicManager):
         end_deform: float = 0.0,
         tensioning_coeff: float = 1.0,
         relaxation_coeff: float = 1.0,
+        strands: int | None = None,
     ) -> TendonProp:
         '''创建体内钢束特性（用户输入面积）
 
         Args:
             name (str): 钢束特性名称
             mat (int): 材料编号
-            val (float): 用户输入的钢束面积
+            val (float): 单根面积（当前长度单位的平方）
             pipe (float): 管道直径
             friction_coeff (float): 摩擦系数
             deviation_coeff (float): 偏差系数
@@ -1628,6 +1629,7 @@ class TendonPropManager(BasicManager):
             end_deform (float): 终点变形
             tensioning_coeff (float): 张拉系数
             relaxation_coeff (float): 松弛系数
+            strands (int): 每束根数（5.2），缺省为 1；单束总面积为 val × strands
 
         Returns:
             创建的 TendonProp 对象
@@ -1638,7 +1640,7 @@ class TendonPropManager(BasicManager):
         ok, err = osis_tendon_prop_in_area0(
             name, "IN", mat, 0, val, pipe,
             friction_coeff, deviation_coeff, starting_deform,
-            end_deform, tensioning_coeff, relaxation_coeff,
+            end_deform, tensioning_coeff, relaxation_coeff, strands,
         )
         if not ok:
             raise RuntimeError(f"创建钢束特性 {name} 失败: {err}")
@@ -1701,19 +1703,21 @@ class TendonPropManager(BasicManager):
         end_deform: float = 0.0,
         tensioning_coeff: float = 1.0,
         relaxation_coeff: float = 1.0,
+        strands: int | None = None,
     ) -> TendonProp:
         '''创建体外钢束特性（用户输入面积）
 
         Args:
             name (str): 钢束特性名称
             mat (int): 材料编号
-            val (float): 用户输入的钢束面积
+            val (float): 单根面积（当前长度单位的平方）
             pipe (float): 管道直径
             friction_coeff (float): 摩擦系数
             starting_deform (float): 起点变形
             end_deform (float): 终点变形
             tensioning_coeff (float): 张拉系数
             relaxation_coeff (float): 松弛系数
+            strands (int): 每束根数（5.2），缺省为 1；单束总面积为 val × strands
 
         Returns:
             创建的 TendonProp 对象
@@ -1724,7 +1728,7 @@ class TendonPropManager(BasicManager):
         ok, err = osis_tendon_prop_ex_area0(
             name, "EX", mat, 0, val, pipe,
             friction_coeff, starting_deform, end_deform,
-            tensioning_coeff, relaxation_coeff,
+            tensioning_coeff, relaxation_coeff, strands,
         )
         if not ok:
             raise RuntimeError(f"创建钢束特性 {name} 失败: {err}")
@@ -1777,16 +1781,18 @@ class TendonPropManager(BasicManager):
         delta_t: float = 10.0,
         tensioning_coeff: float = 1.0,
         relaxation_coeff: float = 1.0,
+        strands: int | None = None,
     ) -> TendonProp:
         '''创建先张法钢束特性（用户输入面积）
 
         Args:
             name (str): 钢束特性名称
             mat (int): 材料编号
-            val (float): 用户输入的钢束面积
+            val (float): 单根面积（当前长度单位的平方）
             delta_t (float): 与台座温差
             tensioning_coeff (float): 张拉系数
             relaxation_coeff (float): 松弛系数
+            strands (int): 每束根数（5.2），缺省为 1；单束总面积为 val × strands
 
         Returns:
             创建的 TendonProp 对象
@@ -1796,7 +1802,7 @@ class TendonPropManager(BasicManager):
         '''
         ok, err = osis_tendon_prop_pre_area0(
             name, "PRE", mat, 0, val,
-            delta_t, tensioning_coeff, relaxation_coeff,
+            delta_t, tensioning_coeff, relaxation_coeff, strands,
         )
         if not ok:
             raise RuntimeError(f"创建钢束特性 {name} 失败: {err}")

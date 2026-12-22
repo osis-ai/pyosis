@@ -7,10 +7,10 @@
 """
 
 from .parser import parse_text, ParsedCommand
-from .generator import generate
-# from .generator_old import generate
+from .calls import PythonCall, coverage, read_calls
+from .generator import generate, render_calls
 
-__all__ = ["transfer", "parse_text", "ParsedCommand", "generate"]
+__all__ = ["transfer", "parse_text", "ParsedCommand", "generate", "PythonCall", "coverage", "read_calls", "render_calls"]
 
 
 def transfer(text: str) -> str:

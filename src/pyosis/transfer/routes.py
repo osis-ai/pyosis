@@ -21,6 +21,7 @@
 
 # 5.01 版 .out 使用缩写命令名，生成代码前统一归一化为全名
 CMD_ALIASES = {
+    "GetMidas": "Midas",
     "N": "Node",
     "NDel": "NodeDel",
     "NMod": "NodeMod",
@@ -48,6 +49,10 @@ CMD_ALIASES = {
 
 ROUTES = {
     # ─── CONTROL ───
+    "ServeForce": "engine.control.set_service_force",
+    "Midas": "engine.control.set_midas",
+    "StructType": "engine.control.set_structure_dofs",
+    "StageControl": "engine.control.set_stage_control",
     "Acel": "engine.control.set_gravity_acceleration",
     "Unit": "engine.control.set_unit",
     "CalcTendon": "engine.control.set_calc_tendon",

@@ -20,6 +20,10 @@ from typing import Literal
 from ..core import osis_run
 from ..core.client import osis_client
 from .control import (
+    osis_serve_force,
+    osis_midas,
+    osis_struct_type,
+    osis_stage_control,
     osis_unit,
     osis_acel,
     osis_calc_tendon,
@@ -71,6 +75,50 @@ class ControlManager:
         if not ok:
             raise RuntimeError(f"设置单位制失败: {err}")
 
+
+    def set_service_force(self, mode: Literal[0, 1, 2, 3]) -> None:
+        """运营阶段采用成桥初始内力：0 关闭、1 梁和桁架、2 仅梁、3 仅桁架。
+
+        几何非线性运营阶段不启用。
+        """
+        ok, err = osis_serve_force(mode)
+        if not ok:
+            raise RuntimeError(f"ServeForce 设置失败: {err}")
+
+    def set_midas(self, enabled: bool | int) -> None:
+        """设置 MIDAS 兼容计算，影响刚臂、梁截面及钢束荷载。"""
+        ok, err = osis_midas(enabled)
+        if not ok:
+            raise RuntimeError(f"Midas 设置失败: {err}")
+
+    def set_structure_dofs(self, dx: int, dy: int, dz: int, rx: int, ry: int, rz: int) -> None:
+        """设置三个平动和三个转动自由度，1 激活、0 约束。
+
+        支持三维、XZ/YZ/XY 平面和约束 RZ，例如 XZ 平面为 (1, 0, 1, 0, 1, 0)。
+        """
+        ok, err = osis_struct_type(dx, dy, dz, rx, ry, rz)
+        if not ok:
+            raise RuntimeError(f"StructType 设置失败: {err}")
+
+    def set_stage_control(
+        self, enabled: int, creep: int, shrink: int, iterations: int = 5, tolerance: float = 0.01,
+        only_element_coef: int = 0, geometric: int = 1, internal: int = 0, internal_points: int = 2,
+        auto: int = 1, n10: int = 2, n100: int = 5, n1000: int = 7, n5000: int = 10,
+        n10000: int = 20, tendon_loss: int = 1,
+    ) -> None:
+        """设置施工阶段收缩徐变控制（OSIS 5.2 起），省略项恢复默认值。
+
+        enabled、creep、shrink 为总开关、徐变、收缩。iterations、tolerance 为迭代次数和误差。
+        only_element_coef 限用单元徐变系数，geometric 为等比划分，internal、internal_points
+        控制内部划分和步数。auto 按阶段天数自动选择 n10 至 n10000 各档步数；
+        tendon_loss 只控制收缩徐变导致的钢束损失。
+        """
+        ok, err = osis_stage_control(
+            enabled, creep, shrink, iterations, tolerance, only_element_coef, geometric,
+            internal, internal_points, auto, n10, n100, n1000, n5000, n10000, tendon_loss,
+        )
+        if not ok:
+            raise RuntimeError(f"StageControl 设置失败: {err}")
 
     def set_gravity_acceleration(self, g: float = 9.8066) -> None:
         '''设置整体坐标系下三个方向的重力加速度分量

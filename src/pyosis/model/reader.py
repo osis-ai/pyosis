@@ -1,8 +1,4 @@
-"""把 OSIS 命令流（.out）读成结构化模型。
-
-字段名取自 pyosis 管理层方法的形参（:mod:`pyosis.model.fields`）：ROUTES 决定
-一条命令落到哪个方法，类上的分发表决定类型字段落到哪个 ``create_*``，方法的
-形参顺序就是命令流的字段顺序，所以这里不写任何字段偏移量。
+"""从已绑定的 Python API 调用生成临时分析快照，不执行调用或写回 OSIS。
 
 传了 ``path`` 时不连 OSIS，服务器上只有 .out 也能用：
 
@@ -14,16 +10,15 @@
 
 from __future__ import annotations
 
-import os
 import re
 import tempfile
 from pathlib import Path
-from typing import Any, Iterable
+from typing import TYPE_CHECKING, Any, Iterable
 
-from ..core.dispatch import UnknownType
-from ..transfer.parser import parse_text
-from ..transfer.routes import CMD_ALIASES
-from . import fields as _fields
+if TYPE_CHECKING:
+    from ..core.engine import OSISEngine
+
+from ..transfer.calls import PythonCall, read_calls
 from .schema import Model
 
 _RANGE_RE = re.compile(r"^(\d+)\s*(?:to|-)\s*(\d+)(?:by(\d+))?$", re.IGNORECASE)
@@ -36,15 +31,6 @@ _STRAND_AREA_MM2 = {
     17.8: 191.0,
     21.6: 285.0,
 }
-
-
-def _decode_out(raw: bytes) -> str:
-    for encoding in ("utf-8-sig", "utf-8", "gbk"):
-        try:
-            return raw.decode(encoding)
-        except UnicodeDecodeError:
-            continue
-    return raw.decode("utf-8", errors="replace")
 
 
 def _num(value: Any, default: float | None = None) -> float | None:
@@ -102,14 +88,6 @@ def expand_ids(specs: Iterable[Any], universe: Iterable[int] | None = None) -> l
     return out
 
 
-def _cmd(command: str, f: list[str]) -> dict[str, Any] | None:
-    """一条命令 → {形参名: 值}；命令没有路由或类型不在分发表里时返回 None。"""
-    try:
-        return _fields.parse(command, f[1:])
-    except UnknownType:
-        return None
-
-
 # ──────────────────────────────────────────────
 # 截面
 # ──────────────────────────────────────────────
@@ -130,10 +108,7 @@ _CHAMFER_PAIRS = (
 )
 
 
-def _parse_section(f: list[str]) -> dict[str, Any] | None:
-    raw = _cmd("Section", f)
-    if not raw:
-        return None
+def _parse_section(raw: dict[str, Any]) -> dict[str, Any] | None:
     no = _int(raw.get("no"))
     if no is None:
         return None
@@ -169,10 +144,7 @@ def _parse_section(f: list[str]) -> dict[str, Any] | None:
 # ──────────────────────────────────────────────
 
 
-def _parse_tendon_prop(f: list[str]) -> tuple[str, dict[str, Any]] | None:
-    raw = _cmd("TdProp", f)
-    if not raw:
-        return None
+def _parse_tendon_prop(raw: dict[str, Any]) -> tuple[str, dict[str, Any]] | None:
     name = raw.get("name")
     if not isinstance(name, str):
         return None
@@ -184,8 +156,13 @@ def _parse_tendon_prop(f: list[str]) -> tuple[str, dict[str, Any]] | None:
     prop["d_mm"] = d_mm
     prop["n"] = n
     area = _num(raw.get("val"))
-    if area is not None and area >= 1e-2:  # 命令流里给的是 mm²
-        area *= 1e-6
+    if area is not None:
+        # 5.2 自定义面积为单根面积（当前长度单位的平方），末列是每束根数。
+        if "strands" in raw:
+            prop["n"] = _int(raw["strands"], 1)
+            area *= prop["n"]
+        elif area >= 1e-2:  # 旧导出沿用原先的 mm² 兼容处理
+            area *= 1e-6
     if area is None and d_mm and n:
         area = _strand_area_m2(d_mm) * n
     prop["area_m2"] = area
@@ -199,10 +176,7 @@ def _parse_tendon_prop(f: list[str]) -> tuple[str, dict[str, Any]] | None:
     return name, prop
 
 
-def _parse_tendon_shape(f: list[str]) -> tuple[str, dict[str, Any]] | None:
-    raw = _cmd("TdShape", f)
-    if not raw:
-        return None
+def _parse_tendon_shape(raw: dict[str, Any]) -> tuple[str, dict[str, Any]] | None:
     name = raw.get("name")
     if not isinstance(name, str):
         return None
@@ -222,10 +196,7 @@ def _parse_tendon_shape(f: list[str]) -> tuple[str, dict[str, Any]] | None:
     }
 
 
-def _parse_curve(f: list[str]) -> tuple[str, dict[str, Any]] | None:
-    raw = _cmd("Spline3D", f)
-    if not raw:
-        return None
+def _parse_curve(raw: dict[str, Any]) -> tuple[str, dict[str, Any]] | None:
     name = raw.get("name")
     if not isinstance(name, str):
         return None
@@ -318,23 +289,25 @@ def _stage(model: Model, no: int) -> dict[str, Any]:
 
 def read_out(text: str | bytes, source: str | None = None) -> Model:
     """从 .out 文本或文件字节读取模型，支持 UTF-8、UTF-8 BOM 和 GBK。"""
-    if isinstance(text, bytes):
-        text = _decode_out(text)
+    return from_calls(read_calls(text), source)
+
+
+def from_calls(calls: Iterable[PythonCall], source: str | None = None) -> Model:
+    """读取 Python 调用中的命名实参；仅投影分析所需对象，不维护引擎副本。"""
     model = Model(source=source)
     deferred: list[tuple[str, dict[str, Any]]] = []  # 组定义、边界指派，读完全部实体后回放
 
-    for cmd in parse_text(text):
-        name = CMD_ALIASES.get(cmd.name, cmd.name)
-        f = cmd.fields
-        if name == "Node" and len(f) >= 5:
-            raw = _cmd(name, f)
-            no = _int(raw.get("no")) if raw else None
-            x, y, z = (_num(f[2]), _num(f[3]), _num(f[4]))
+    for call in calls:
+        name, raw = call.command, call.arguments
+        if not raw:
+            continue
+        if name == "Node":
+            no = _int(raw.get("no"))
+            x, y, z = (_num(raw.get(k)) for k in ("x", "y", "z"))
             if no is not None and None not in (x, y, z):
                 model.nodes[no] = (x, y, z)
-        elif name == "Element" and len(f) >= 3:
-            raw = _cmd(name, f)
-            no = _int(raw.get("no")) if raw else None
+        elif name == "Element":
+            no = _int(raw.get("no"))
             if no is None:
                 continue
             model.elements.append(
@@ -349,13 +322,12 @@ def read_out(text: str | bytes, source: str | None = None) -> Model:
                     "raw": raw,
                 }
             )
-        elif name == "Section" and len(f) >= 4:
-            section = _parse_section(f)
+        elif name == "Section":
+            section = _parse_section(raw)
             if section is not None:
                 model.sections[section["no"]] = section
-        elif name == "Material" and len(f) >= 4:
-            raw = _cmd(name, f)
-            no = _int(raw.get("no")) if raw else None
+        elif name == "Material":
+            no = _int(raw.get("no"))
             if no is None:
                 continue
             model.materials[no] = {
@@ -369,9 +341,8 @@ def read_out(text: str | bytes, source: str | None = None) -> Model:
                 "unit_weight": _num(raw.get("unit_weight")),
                 "raw": raw,
             }
-        elif name == "RebarL" and len(f) >= 4:
-            raw = _cmd(name, f)
-            sec_no = _int(raw.get("no")) if raw else None
+        elif name == "RebarL":
+            sec_no = _int(raw.get("no"))
             if sec_no is None:
                 continue
             slot = model.rebar.setdefault(sec_no, {"long": [], "stirrup": [], "webv": []})
@@ -390,9 +361,8 @@ def read_out(text: str | bytes, source: str | None = None) -> Model:
                     "raw": raw,
                 }
             )
-        elif name == "RebarS" and len(f) >= 4:
-            raw = _cmd(name, f)
-            sec_no = _int(raw.get("no")) if raw else None
+        elif name == "RebarS":
+            sec_no = _int(raw.get("no"))
             if sec_no is None:
                 continue
             kind = str(raw.get("type") or "").upper()
@@ -408,13 +378,10 @@ def read_out(text: str | bytes, source: str | None = None) -> Model:
                         "raw": raw,
                     }
                 )
-        elif name in ("EleGrp", "BdGrp"):
-            raw = _cmd(name, f)
-            if raw:
-                deferred.append((name, raw))
-        elif name == "Boundary" and len(f) >= 3:
-            raw = _cmd(name, f)
-            no = _int(raw.get("no")) if raw else None
+        elif name in ("EleGrp", "BdGrp", "AsgnBd"):
+            deferred.append((name, raw))
+        elif name == "Boundary":
+            no = _int(raw.get("no"))
             if no is None:
                 continue
             btype = str(raw.get("type") or "").upper()
@@ -430,25 +397,17 @@ def read_out(text: str | bytes, source: str | None = None) -> Model:
                 "nodes": [],
                 "raw": raw,
             }
-        elif name == "AsgnBd" and len(f) >= 3:
-            raw = _cmd(name, f)
-            if raw:
-                deferred.append((name, raw))
-        elif name == "LoadCase" and len(f) >= 2:
-            raw = _cmd(name, f) or {}
-            model.load_cases[f[1]] = {
-                "name": f[1],
+        elif name == "LoadCase":
+            model.load_cases[raw["name"]] = {
+                "name": raw["name"],
                 "type": raw.get("load_case_type", ""),
                 "factor": _num(raw.get("scalar")),
                 "prompt": raw.get("prompt", ""),
                 "raw": raw,
             }
-        elif name == "Load" and len(f) >= 3:
-            raw = _cmd(name, f)
-            if raw is None:
-                raw = {}
-            ltype = str(raw.get("type") or f[1]).upper()
-            lc = raw.get("name") or f[2]
+        elif name == "Load":
+            ltype = str(raw.get("type") or "").upper()
+            lc = raw.get("name")
             model.loads.append({"lc": lc, "type": ltype, "raw": raw})
             if ltype == "PST":
                 model.pst.append(
@@ -462,13 +421,12 @@ def read_out(text: str | bytes, source: str | None = None) -> Model:
                         "raw": raw,
                     }
                 )
-        elif name == "Stage" and len(f) >= 4:
-            no = _int(f[1])
+        elif name == "Stage":
+            no = _int(raw.get("no"))
             if no is not None:
                 stage = _stage(model, no)
-                stage.update(name=f[2], duration=_num(f[3], 0.0))
-        elif name == "StgEle" and len(f) >= 5:
-            raw = _cmd(name, f) or {}
+                stage.update(name=raw.get("name", ""), duration=_num(raw.get("duration"), 0.0))
+        elif name == "StgEle":
             no = _int(raw.get("no"))
             if no is None or _int(raw.get("op"), 0) != 1:
                 continue
@@ -480,24 +438,21 @@ def read_out(text: str | bytes, source: str | None = None) -> Model:
                     "part": _int(raw.get("part")),
                 }
             )
-        elif name == "StgBd" and len(f) >= 4:
-            raw = _cmd(name, f) or {}
+        elif name == "StgBd":
             no = _int(raw.get("no"))
             if no is None or _int(raw.get("op"), 0) != 1:
                 continue
             _stage(model, no)["boundaries"].append(
                 {"group": raw.get("group_name"), "activated": _int(raw.get("type"), 0) == 1}
             )
-        elif name == "StgLc" and len(f) >= 5:
-            raw = _cmd(name, f) or {}
+        elif name == "StgLc":
             no = _int(raw.get("no"))
             if no is None or _int(raw.get("op"), 0) != 1:
                 continue
             _stage(model, no)["loadcases"].append(
                 {"name": raw.get("lc_name"), "activated": _int(raw.get("type"), 0) == 1}
             )
-        elif name == "StgAnal" and len(f) >= 4:
-            raw = _cmd(name, f) or {}
+        elif name == "StgAnal":
             no = _int(raw.get("no"))
             if no is not None:
                 _stage(model, no)["analyses"].append(
@@ -506,20 +461,19 @@ def read_out(text: str | bytes, source: str | None = None) -> Model:
                         "name": raw.get("lc_name"),
                     }
                 )
-        elif name == "TdProp" and len(f) >= 6:
-            parsed = _parse_tendon_prop(f)
+        elif name == "TdProp":
+            parsed = _parse_tendon_prop(raw)
             if parsed:
                 model.tendon_props[parsed[0]] = parsed[1]
         elif name == "TdShape":
-            parsed = _parse_tendon_shape(f)
+            parsed = _parse_tendon_shape(raw)
             if parsed:
                 model.tendon_shapes[parsed[0]] = parsed[1]
         elif name == "Spline3D":
-            parsed = _parse_curve(f)
+            parsed = _parse_curve(raw)
             if parsed:
                 model.curves[parsed[0]] = parsed[1]
-        elif name == "AsgnCompThk" and len(f) >= 3:
-            raw = _cmd(name, f) or {}
+        elif name == "AsgnCompThk":
             thickness = _num(raw.get("thickness"))
             if thickness is None:
                 continue
@@ -531,8 +485,7 @@ def read_out(text: str | bytes, source: str | None = None) -> Model:
             else:
                 for eno in ids:
                     model.component_thickness[eno] = thickness
-        elif name == "LiveAnalFactor" and len(f) >= 3:
-            raw = _cmd(name, f) or {}
+        elif name == "LiveAnalFactor":
             coeffs = [n for n in (_num(x) for x in raw.get("factors") or []) if n is not None]
             if coeffs:
                 model.trans_reduction.append(coeffs)
@@ -551,15 +504,16 @@ def read_out(text: str | bytes, source: str | None = None) -> Model:
     return model
 
 
-def read_model(path: str | Path | None = None) -> Model:
+def read_model(path: str | Path | None = None, *, engine: OSISEngine | None = None) -> Model:
     """读取模型。
 
     Args:
         path: .out 文件路径。**传了 path 就只读文件，不连 OSIS**；
             不传则导出当前 OSIS 实例的前处理状态（需要已连接的 OSIS）。
+        engine: 指定当前引擎（含无头求解器），不能与 path 同时传入。
 
     Returns:
-        :class:`pyosis.model.schema.Model`
+        :class:`pyosis.model.schema.ModelSnapshot`
 
     Examples:
         >>> from pyosis import read_model
@@ -568,22 +522,16 @@ def read_model(path: str | Path | None = None) -> Model:
         (0.12, 0.0, 0.0)
     """
     if path is not None:
+        if engine is not None:
+            raise ValueError("path 和 engine 不能同时传入")
         path = Path(path)
         return read_out(path.read_bytes(), source=str(path))
 
-    from ..core.engine import OSISEngine
+    if engine is None:
+        from ..core.engine import OSISEngine
 
-    tmp_dir = tempfile.mkdtemp(prefix="pyosis_model_")
-    tmp = os.path.join(tmp_dir, "OSIS.out")
-    try:
-        OSISEngine().export_apdl(tmp)
-        return read_out(Path(tmp).read_bytes(), source=None)
-    finally:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        try:
-            os.rmdir(tmp_dir)
-        except OSError:
-            pass
+        engine = OSISEngine()
+    with tempfile.TemporaryDirectory(prefix="pyosis_model_") as directory:
+        tmp = Path(directory) / "OSIS.out"
+        engine.export_apdl(str(tmp))
+        return read_out(tmp.read_bytes())

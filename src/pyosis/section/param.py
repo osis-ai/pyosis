@@ -8,7 +8,7 @@ from ..core import REGISTRY
 
 #SectionOffset,1,Middle,0.0000,Center,0.0000; SectionMesh,1,0,0.1000; 
 @REGISTRY.register('SectionOffset')
-def osis_section_offset(nSec: int=1, offsetTypeY: Literal["Left", "Middle", "Right"]="Middle", dOffsetValueY: float=0.0, offsetTypeZ: Literal["Top", "Center", "Bottom"]="Center", dOffsetValueZ: float=0.0):
+def osis_section_offset(nSec: int=1, offsetTypeY: Literal["Left", "Middle", "Right"]="Middle", dOffsetValueY: float=0.0, offsetTypeZ: Literal["Top", "Center", "Bottom"]="Center", dOffsetValueZ: float=0.0, offsetReference: str | None = None):
     """设置截面偏移。
 
     Args:
@@ -23,6 +23,7 @@ def osis_section_offset(nSec: int=1, offsetTypeY: Literal["Left", "Middle", "Rig
             * Center: 居中对齐
             * Bottom: 底部对齐
         dOffsetValueZ (float): Z方向偏移值（单位：m）。
+        offsetReference: 5.2 导出时的附加标记，旧版不发送。
 
     Note:
         "Manual" 自 4.9.5 起被系统淘汰，命令流拒收，故不在上列可选值内。

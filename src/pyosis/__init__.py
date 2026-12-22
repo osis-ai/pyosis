@@ -7,12 +7,13 @@ A library for extending OSIS functionality.
 A library that allows users to use CAE with great flexibility.
 """
 
-__version__ = "1.2.1"
+__version__ = "1.3.0"
 
 from .core.engine import OSISEngine
 from .core.batch import batch, flush, batch_state, BatchError
 from .model import (
     Model,
+    ModelSnapshot,
     diff_models,
     quantities,
     read_model,

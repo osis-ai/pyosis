@@ -30,34 +30,13 @@ if __name__ == "__main__" and not __package__ and (_SRC_ROOT / "pyosis" / "__ini
         sys.path.remove(_src)
     sys.path.insert(0, _src)
 
-from pyosis.transfer.generator import generate_lines
-from pyosis.transfer.parser import (
-    BLANK_RE,
-    COMMENT_LINE_RE,
-    ParsedCommand,
-    _parse_physical_line,
-    iter_physical_lines,
-    strip_inline_comment,
-)
+from pyosis.transfer.binding import _engine
+from pyosis.transfer.calls import PythonCall, read_calls
+from pyosis.transfer.generator import render_calls
+from pyosis.transfer.parser import decode_out
 
 # 匹配链式调用中的 .get(...) 部分(如 engine.section.get("k").set_offset(...))
 _CHAIN_GET_RE = re.compile(r"""\.get\((?:"[^"]*"|'[^']*'|[^()]*)\)""")
-
-# .out 中模块标记行的正则: //----- CONTROL ----- 之类
-MODULE_PATTERN = re.compile(r"^\s*//-+\s*(\w+)\s*-*")
-# 已知的模块名(用于过滤 .out 中的非模块横线注释,例如 //--- VERSION: x.xx ---//)
-KNOWN_MODULES = frozenset({
-    "CONTROL",
-    "PROPERTY",
-    "MATERIAL",
-    "SECTION",
-    "NODE",
-    "ELEMENT",
-    "BOUNDARY",
-    "LOADCASE",
-    "ANALYSIS",
-    "STAGE",
-})
 
 # 模块文件名
 MODULE_FILES = {
@@ -105,67 +84,13 @@ MODULE_PURPOSE = {
 
 
 # 按模块分桶
-def _split_by_module(text: str) -> tuple[list[ParsedCommand], dict[str, list[ParsedCommand]]]:
-    """走一遍 .out 文本,把命令按 //--- MODULE_NAME --- 标记分桶。
-
-    Returns:
-        (preamble, {MODULE: [cmd, ...]})
-        - preamble: 第一个模块标记之前的命令(典型为 clear/clc)
-        - by_module: 每个模块的命令列表,按 .out 出现顺序
-    """
-    preamble: list[ParsedCommand] = []
-    by_module: dict[str, list[ParsedCommand]] = defaultdict(list)
-    current: str | None = None
-
-    for line in iter_physical_lines(text):
-        m = MODULE_PATTERN.match(line)
-        if m:
-            name = m.group(1).upper()
-            current = name if name in KNOWN_MODULES else None
-            continue
-        if COMMENT_LINE_RE.match(line) or BLANK_RE.match(line):
-            continue
-        line = strip_inline_comment(line)
-        if BLANK_RE.match(line):
-            continue
-        cmds = _parse_physical_line(line)
-        if current is None:
-            preamble.extend(cmds)
-        else:
-            by_module[current].extend(cmds)
-
-    return preamble, dict(by_module)
-
-
-# 读取 .out 文件内容(容错编码)
-# 实测 5.1(2026-10 构建)export_apdl 导出为 UTF-8(无 BOM,"混"=e6b7b7);
-# 该文件按 GBK 解码会失败,但部分 UTF-8 中文恰好是合法 GBK → 会静默乱码,
-# 所以 UTF-8 必须在前。旧版(≤5.01)若导出 GBK:GBK 双字节第二字节常为
-# 0x40-0x7E,不是合法 UTF-8 连续字节,按 UTF-8 解码会抛错并正确回落到 GBK。
 def _read_out_text(path: Path) -> str:
-    for encoding in ("utf-8-sig", "utf-8", "gbk", "gb18030", "latin-1"):
-        try:
-            return path.read_text(encoding=encoding)
-        except UnicodeDecodeError:
-            continue
-    raise RuntimeError(f"无法解码 .out 文件: {path}")
+    return decode_out(path.read_bytes())
 
 
 # ──────────────────────────────────────────────────────────────────────
 # 方法 docstring 注释:在每个被调用方法的第一次出现处,插入其 docstring 第一行
 # ──────────────────────────────────────────────────────────────────────
-
-_ENGINE_INSTANCE: object | None = None
-
-
-def _get_engine() -> object:
-    """懒加载一个 OSISEngine 实例,只读属性,不会真正连 OSIS。"""
-    global _ENGINE_INSTANCE
-    if _ENGINE_INSTANCE is None:
-        from pyosis.core.engine import OSISEngine
-        _ENGINE_INSTANCE = OSISEngine()
-    return _ENGINE_INSTANCE
-
 
 def _strip_outer_args(line: str) -> str:
     """剥离最外层调用的实参列表,返回接收者表达式。
@@ -280,7 +205,7 @@ def _method_doc_for(line: str) -> str:
         return ""
     head = _CHAIN_GET_RE.sub("", _strip_outer_args(s))
     # head 形如 'engine.section.set_offset' 或 'engine.control.set_gravity_acceleration'
-    target = _resolve_chain_target(head, _get_engine())
+    target = _resolve_chain_target(head, _engine())
     if target is None:
         return ""
     return _doc_first_line(getattr(target, "__doc__", None))
@@ -403,20 +328,27 @@ def write_prep_outputs(out_path: Path, prep_dir: Path) -> tuple[int, list[Path]]
         out_path: 源 .out 文件路径(由 apdl_sync 管理获取,这里只读取)
         prep_dir: prep 输出目录(必须已存在)
     """
-    text = _read_out_text(out_path)
-    preamble, by_module = _split_by_module(text)
+    return write_prep_calls(read_calls(_read_out_text(out_path)), prep_dir)
+
+
+def write_prep_calls(calls: Iterable[PythonCall], prep_dir: Path) -> tuple[int, list[Path]]:
+    """将已绑定的调用按模块写成可重建的 prep 脚本。"""
+    by_module = defaultdict(list)
+    for call in calls:
+        by_module[call.module if call.module in MODULE_FILES else None].append(call)
+    preamble = by_module[None]
 
     code_line_count = 0
     prep_paths: list[Path] = []
 
     for module in MODULE_ORDER:
         cmds = by_module.get(module, [])
-        lines = generate_lines(cmds) if cmds else []
+        lines = render_calls(cmds) if cmds else []
         code_line_count += len(lines)
         prep_paths.append(_write_prep_module(prep_dir, module, lines))
 
     # 前言(典型 clear/clc)放到 main.py 顶部;无前言时为空列表
-    preamble_lines = generate_lines(preamble) if preamble else []
+    preamble_lines = render_calls(preamble) if preamble else []
 
     (prep_dir / "_0_engine.py").write_text(
         '"""模块级单例 OSISEngine,供同包内其他 prep 模块 import 使用。\n\n'

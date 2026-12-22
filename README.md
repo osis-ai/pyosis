@@ -535,7 +535,7 @@ python src/pyosis/transfer/out_to_python.py temp/xiaoxiangliang.out temp/output_
 
 ## 读模型与构造量
 
-不开 OSIS、只有一份命令流（`.out`）也能取量：
+模型由 OSIS 桌面或无头引擎持有。`read_model(engine=engine)` 读取当前引擎，返回临时分析快照；修改快照不会写回 OSIS。修改模型请调用管理器，再重新读取。已有导出文件也能离线取量：
 
 ```python
 from pyosis import read_model, quantities, snapshot, diff_models

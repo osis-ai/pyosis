@@ -3,17 +3,34 @@
 pyosis 负责把 OSIS 命令流读成结构化数据并算出构造量；阈值、判定、扣分、报告
 不在本仓库，由调用方按自己的规则使用这些量。
 
+## 从同一份导出生成 Python 与分析快照
+
+OSIS 引擎持有实际模型。`.out` 是当前的兼容输入和回滚格式；`read_out` 先转换为 Python API 调用，再读取其中的命名参数。既要脚本又要量算时，复用同一份转换结果：
+
+```python
+from pathlib import Path
+from pyosis.transfer import read_calls, coverage, render_calls
+from pyosis.model import from_calls, quantities
+
+calls = read_calls(Path("bridge.out").read_bytes())
+lines = render_calls(calls)     # Python 调用行；不会执行
+params = quantities(from_calls(calls))
+print(coverage(calls))
+```
+
+`write_prep_calls(calls, prep_dir)`（`pyosis.transfer.out_to_python`）可以写入已创建的空目录，勿覆盖工程原有参数化源码。`coverage` 按合并矩阵后的调用计数：`bound` 是已映射的调用，`fallback` 是保留原命令的 `engine.run`，其中 `binding_errors` 单列参数不匹配，`skipped` 单列跳过项。覆盖率不能证明重建或求解等价。只在可信环境执行经过检查的脚本。
+
 ## API 一览
 
 | API | 模块 | 说明 |
 |---|---|---|
-| `read_model(path=None)` | `pyosis.model.reader`（顶层 `pyosis.read_model`） | 读 .out 成 `Model`；**传了 path 只读文件、不连 OSIS**，不传则导出当前 OSIS 实例 |
+| `read_model(path=None, *, engine=None)` | `pyosis.model.reader`（顶层 `pyosis.read_model`） | 读 .out 成 `Model`；**传了 path 只读文件、不连 OSIS**，不传则导出当前 OSIS 实例 |
 | `read_out(text, source=None)` | `pyosis.model.reader` | 直接读命令流文本 |
 | `fields.resolve` / `fields.parse` / `fields.method` | `pyosis.model.fields` | 命令名 + 字段 → pyosis 方法的形参名 / 命名 dict / 落到的方法 |
 | `quantities(model)` | `pyosis.model.quantities`（顶层 `pyosis.quantities`） | 构造量 dict |
 | `snapshot(model)` | `pyosis.model.quantities`（顶层 `pyosis.snapshot`） | 显示用列表 `[{group, name, value, unit}]` |
 | `diff_models(a, b)` | `pyosis.model.diff`（顶层 `pyosis.diff_models`） | 两个模型的对象级 + 构造量级差异 |
-| `Model` | `pyosis.model.schema` | 结构化模型容器 |
+| `ModelSnapshot`（兼容名 `Model`） | `pyosis.model.schema` | 临时分析结果，按只读使用，不与引擎同步 |
 | `section_area(sec)` / `curve_geometry` / `shape_geometry` / `tension_ages` | `pyosis.model.quantities` | 截面面积估算、钢束线形几何、张拉龄期 |
 | `metrics(data)` | `pyosis.result.mechanics` | 求解结果 → 关键指标（kN / kN·m / MPa / mm） |
 | `collect_results(engine, last, ...)` | `pyosis.result.mechanics` | 从求解后的实例读结果，整理成 `metrics` 的输入 |

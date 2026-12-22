@@ -1187,7 +1187,7 @@ def line_load_cases(loads: list[dict[str, Any]], *keys: str) -> dict[str, float]
     for key in keys:
         cases: dict[str, float] = {}
         for item in loads:
-            if item["type"] != "LINE" or not isinstance(item["lc"], str) or key not in item["lc"]:
+            if item["type"] not in ("LINE", "BLINE") or not isinstance(item["lc"], str) or key not in item["lc"]:
                 continue
             cases[item["lc"]] = max(cases.get(item["lc"], 0.0), _line_kn(item["raw"]))
         if cases:

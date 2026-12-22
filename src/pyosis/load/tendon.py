@@ -13,7 +13,8 @@ from ..core import REGISTRY
 @REGISTRY.register("TdProp")
 def osis_tendon_prop_pre_area0(strName: str, eType: Literal["PRE"]="PRE", nMat: int=1, 
                                bArea: Literal[0]=0, dVal: float=10,  
-                               dDeltaT: float=10, dTensioningCoeff: float=1.0, dRelaxationCoeff: float=1.0):
+                               dDeltaT: float=10, dTensioningCoeff: float=1.0, dRelaxationCoeff: float=1.0,
+                               strands: int | None = None):
     '''
     钢束特性-先张法-用户输入面积
     
@@ -22,10 +23,11 @@ def osis_tendon_prop_pre_area0(strName: str, eType: Literal["PRE"]="PRE", nMat: 
         eType (str): 钢束特性类型，固定为PRE
         nMat (int): 材料编号
         bArea (int): 0 = 用户输入，固定为0
-        dVal (float): 用户输入的钢束面积
+        dVal (float): 单根面积（当前长度单位的平方）
         dDeltaT (float): 与台座温差
         dTensioningCoeff (float): 张拉系数
-        dTelaxationCoeff (float): 松弛系数
+        dRelaxationCoeff (float): 松弛系数
+        strands (int): 每束根数，5.2 可选，缺省为 1
 
     Returns:
         tuple (bool, str): 是否成功，失败原因
@@ -61,7 +63,8 @@ def osis_tendon_prop_pre_area1(strName: str, eType: Literal["PRE"]="PRE", nMat: 
 @REGISTRY.register("TdProp")
 def osis_tendon_prop_in_area0(strName: str, eType: Literal["IN"]="IN", nMat: int=1, 
                                bArea: int=0, dVal: float=10, 
-                               dPipe: float=10, dFrictionCoeff: float=1.0, dDeviationCoeff: float=1.0, dStartingDefor: float=0.0, dEndDefor: float=0.0, dTensioningCoeff: float=1, dRelaxationCoeff: float=1.0):
+                               dPipe: float=10, dFrictionCoeff: float=1.0, dDeviationCoeff: float=1.0, dStartingDefor: float=0.0, dEndDefor: float=0.0, dTensioningCoeff: float=1, dRelaxationCoeff: float=1.0,
+                               strands: int | None = None):
     '''
     钢束特性-后张法-体内-用户输入
     
@@ -70,14 +73,15 @@ def osis_tendon_prop_in_area0(strName: str, eType: Literal["IN"]="IN", nMat: int
         eType (str): 钢束特性类型，固定为IN
         nMat (int): 材料编号
         bArea (int): 0 = 用户输入，固定为0
-        dVal (float): 用户输入的钢束面积
+        dVal (float): 单根面积（当前长度单位的平方）
         dPipe (float): 管道直径
         dFrictionCoeff (float): 摩擦系数
         dDeviationCoeff (float): 偏差系数
         dStartingDefor (float): 起点变形
         dEndDefor (float): 终点变形
         dTensioningCoeff (float): 张拉系数
-        dTelaxationCoeff (float): 松弛系数
+        dRelaxationCoeff (float): 松弛系数
+        strands (int): 每束根数，5.2 可选，缺省为 1
 
     Returns:
         tuple (bool, str): 是否成功，失败原因
@@ -117,7 +121,8 @@ def osis_tendon_prop_in_area1(strName: str, eType: Literal["IN"]="IN", nMat: int
 @REGISTRY.register("TdProp")
 def osis_tendon_prop_ex_area0(strName: str, eType: Literal["EX"]="EX", nMat: int=1, 
                               bArea: Literal[0]=0, dVal: float=1, 
-                              dPipe: float=10, dFrictionCoeff: float=1.0, dStartingDefor: float=0.0, dEndDefor: float=0.0, dTensioningCoeff: float=1, dRelaxationCoeff: float=1.0):
+                              dPipe: float=10, dFrictionCoeff: float=1.0, dStartingDefor: float=0.0, dEndDefor: float=0.0, dTensioningCoeff: float=1, dRelaxationCoeff: float=1.0,
+                               strands: int | None = None):
     '''
     钢束特性-后张法-体外-用户输入
     
@@ -126,13 +131,14 @@ def osis_tendon_prop_ex_area0(strName: str, eType: Literal["EX"]="EX", nMat: int
         eType (str): 钢束特性类型，固定为EX
         nMat (int): 材料编号
         bArea (int): 0 = 用户输入，固定为0
-        dVal (float): 用户输入的钢束面积
+        dVal (float): 单根面积（当前长度单位的平方）
         dPipe (float): 管道直径
         dFrictionCoeff (float): 摩擦系数
         dStartingDefor (float): 起点变形
         dEndDefor (float): 终点变形
         dTensioningCoeff (float): 张拉系数
-        dTelaxationCoeff (float): 松弛系数
+        dRelaxationCoeff (float): 松弛系数
+        strands (int): 每束根数，5.2 可选，缺省为 1
 
     Returns:
         tuple (bool, str): 是否成功，失败原因

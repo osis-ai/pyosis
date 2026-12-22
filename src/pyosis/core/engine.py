@@ -94,6 +94,18 @@ class OSISEngine:
             port (int): OSIS 端口号，为 `None` 自动尝试加载 `OSIS_HTTP_PORT` 环境变量，加载失败将设为默认值 18080
             url (str): OSIS 网址
         '''
+        self._init_managers()
+        # OSIS端口与网址
+        if port is None:
+            self._port = int(os.environ.get("OSIS_HTTP_PORT", 18080))
+        else:
+            self._port = port
+        self._url = url
+        set_osis_url(self._url)
+        set_osis_port(self._port)
+        self._apdl_session = ApdlSessionStore()
+
+    def _init_managers(self) -> None:
         # 引用全局单例管理器
         self._project = project_manager
 
@@ -122,16 +134,6 @@ class OSISEngine:
         
         ### 显示 ###
         self._display = display_manager
-
-        # OSIS端口与网址
-        if port is None:
-            self._port = int(os.environ.get("OSIS_HTTP_PORT", 18080))
-        else:
-            self._port = port
-        self._url = url
-        set_osis_url(self._url)
-        set_osis_port(self._port)
-        self._apdl_session = ApdlSessionStore()
 
     @classmethod
     def from_solver(cls, solver: "OSISSolver") -> "OSISEngine":

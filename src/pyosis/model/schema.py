@@ -1,11 +1,4 @@
-"""结构化模型的数据容器。
-
-由 :func:`pyosis.read_model` 产生，字段与 OSIS 命令流一一对应，只做归一化
-（数值转 float / int、编号范围展开），不丢失原始命令。
-
-设计成普通 dataclass 而不是 dataclass 层级：模型是从命令流读回来的快照，
-没有行为；需要计算的构造量统一放在 :mod:`pyosis.model.quantities`。
-"""
+"""OSIS 引擎状态的临时分析投影。不是完整模型，不提供同步、重建或求解能力。"""
 
 from __future__ import annotations
 
@@ -14,11 +7,12 @@ from typing import Any
 
 
 @dataclass
-class Model:
+class ModelSnapshot:
     """一份 OSIS 模型的结构化快照（单位与命令流一致）。
 
     每类对象除了归一化后的常用字段，还带一个 ``raw``：按 pyosis 管理层方法的
-    形参名给出的原始字段（见 :mod:`pyosis.model.fields`），命令流里有的都在里面。
+    形参名给出的原始字段（见 :mod:`pyosis.transfer.binding`）。
+    按只读结果使用；修改本地数据不会修改引擎。
     """
 
     source: str | None = None
@@ -87,3 +81,7 @@ class Model:
             f"sections={len(self.sections)}, materials={len(self.materials)}, "
             f"stages={len(self.stages)})"
         )
+
+
+# 兼容历史类型名与 isinstance 检查。
+Model = ModelSnapshot

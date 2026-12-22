@@ -6,9 +6,9 @@
 - :func:`diff_models`：两个模型的对象级与构造量级差异
 """
 
-from .schema import Model
+from .schema import Model, ModelSnapshot
 from . import fields
-from .reader import read_model, read_out, expand_ids
+from .reader import from_calls, read_model, read_out, expand_ids
 from .quantities import quantities, snapshot, curve_geometry, shape_geometry, tension_ages, section_area
 from .quantities import (
     main_sections, girder_segments, concrete_grades, web_count, web_total_width,
@@ -18,6 +18,8 @@ from .diff import diff_models
 
 __all__ = [
     "Model",
+    "ModelSnapshot",
+    "from_calls",
     "fields",
     "read_model",
     "read_out",

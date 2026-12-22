@@ -15,6 +15,31 @@ def osis_unit(eLength: Literal["mm", "cm", "m", "in"], eForce: Literal["N", "kN"
     '''
     pass
 
+@REGISTRY.register("ServeForce")
+def osis_serve_force(mode: Literal[0, 1, 2, 3]):
+    """运营阶段采用成桥初始内力：0 关闭、1 梁和桁架、2 仅梁、3 仅桁架。"""
+
+
+@REGISTRY.register("Midas")
+def osis_midas(enabled: bool | int):
+    """设置 MIDAS 兼容计算，影响刚臂、梁截面及钢束荷载。"""
+
+
+@REGISTRY.register("StructType")
+def osis_struct_type(dx: int, dy: int, dz: int, rx: int, ry: int, rz: int):
+    """设置三个平动和三个转动自由度，1 激活、0 约束。"""
+
+
+@REGISTRY.register("StageControl")
+def osis_stage_control(
+    enabled: int, creep: int, shrink: int, iterations: int = 5, tolerance: float = 0.01,
+    only_element_coef: int = 0, geometric: int = 1, internal: int = 0, internal_points: int = 2,
+    auto: int = 1, n10: int = 2, n100: int = 5, n1000: int = 7, n5000: int = 10,
+    n10000: int = 20, tendon_loss: int = 1,
+):
+    """设置施工阶段收缩徐变控制（OSIS 5.2 起），省略项恢复默认值。"""
+
+
 @REGISTRY.register("Acel")
 def osis_acel(dG: float = 9.8066):
     '''

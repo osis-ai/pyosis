@@ -21,6 +21,7 @@
 from __future__ import annotations
 
 import inspect
+from functools import lru_cache
 from typing import Any, Callable, Mapping, NamedTuple, Sequence
 
 __all__ = [
@@ -103,10 +104,10 @@ def table(attr: Mapping[str, Any]) -> Callable[[Callable[..., Any]], Callable[..
 
 
 def table_of(cls: type, entry: str) -> Mapping[str, Any] | None:
-    """分发方法用的分发表：方法上挂的优先，其次是类上的 ``CREATORS``。"""
+    """分发方法用的分发表：方法上挂的优先，仅 create 回退到类上的 ``CREATORS``。"""
     return (
         getattr(getattr(cls, entry), "dispatch_table", None)
-        or getattr(cls, "CREATORS", None)
+        or (getattr(cls, "CREATORS", None) if entry == "create" else None)
     )
 
 
@@ -181,12 +182,15 @@ def call(
     return getattr(obj, name)(*ctx, *tail, **kwargs)
 
 
+_signature = lru_cache(maxsize=1024)(inspect.signature)
+
+
 def _split_signature(func: Callable[..., Any]) -> tuple[list[str], int]:
     """返回 ``(去掉 self 的形参名, 类型字段形参的下标)``。
 
     类型字段 = ``*args`` 之前的最后一个形参；它前面的都是上下文字段。
     """
-    params = [p for p in inspect.signature(func).parameters.values() if p.name != "self"]
+    params = [p for p in _signature(func).parameters.values() if p.name != "self"]
     for i in range(len(params) - 1, -1, -1):
         if params[i].kind is inspect.Parameter.VAR_POSITIONAL:
             return [p.name for p in params], i - 1
@@ -220,7 +224,7 @@ def bind(
     """
     _, disc = _split_signature(getattr(cls, entry))
     entry_params = [
-        p for p in inspect.signature(getattr(cls, entry)).parameters.values()
+        p for p in _signature(getattr(cls, entry)).parameters.values()
         if p.name != "self"
     ]
     entry_names = [p.name for p in entry_params]
@@ -268,7 +272,7 @@ def bind(
         and p.kind not in (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD)
     ]
 
-    target = inspect.signature(getattr(cls, method)).parameters
+    target = _signature(getattr(cls, method)).parameters
     names = [p.name for p in target.values() if p.name != "self"]
     if names[: len(head)] != head:
         raise TypeError(

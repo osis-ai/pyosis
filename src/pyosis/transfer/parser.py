@@ -1,8 +1,7 @@
 """命令流解析器.
 
 职责:把输入的一整段 OSIS 命令流文本解析成多条 ParsedCommand.
-不做任何 .out 格式相关的事(比如识别 //--- CONTROL --- 这类模块标记),
-那是 out_to_python 的职责.
+保留模块标记，不改变命令的原始顺序。
 
 支持:
     - 行注释（//、#）
@@ -40,6 +39,7 @@ class ParsedCommand:
     matrix_name: str = ""
     matrix_indices: tuple[int, ...] = ()
     matrix_value: str = ""
+    module: str | None = None
 
 
 def _join_continuation_lines(lines: List[str]) -> List[str]:
@@ -76,14 +76,7 @@ def strip_inline_comment(line: str) -> str:
 
 # 迭代"物理命令行":合并续行;不过滤注释/空行,留给调用方决定
 def iter_physical_lines(text: str) -> Iterator[str]:
-    """逐行 yield 物理命令行(已合并续行)。
-
-    不做任何注释/空行过滤——调用方按需处理:
-        - parse_text 会跳过 //、#、空行(以及 //--- MODULE_NAME --- 这种模块标记);
-          因为 parser 不识别模块,所以这条规则保持宽泛。
-        - out_to_python._split_by_module 同样跳过注释/空行,但用 MODULE_PATTERN
-          提前捕获模块标记以切换 current_module。
-    """
+    """逐行 yield 物理命令行(已合并续行)。"""
     yield from _join_continuation_lines(text.splitlines())
 
 
@@ -147,22 +140,29 @@ def _parse_physical_line(line: str) -> List[ParsedCommand]:
     return out
 
 
-# 解析 OSIS 命令流文本,返回已解析的命令列表
-def parse_text(text: str) -> List[ParsedCommand]:
-    """解析 OSIS 命令流文本。
+MODULE_PATTERN = re.compile(r"^\s*//-+\s*(\w+)\s*-*")
 
-    Returns:
-        ParsedCommand 列表（不含注释、空行）。
-        不识别 //--- MODULE_NAME --- 这类 .out 模块标记,那是 out_to_python 的职责。
-    """
-    commands: List[ParsedCommand] = []
-    for line in iter_physical_lines(text):
+
+def decode_out(raw: bytes) -> str:
+    """新版导出 UTF-8 优先，兼容旧工程 GBK。"""
+    for encoding in ("utf-8-sig", "gbk", "gb18030"):
+        try:
+            return raw.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("latin-1")
+
+
+def parse_text(text: str) -> List[ParsedCommand]:
+    """解析命令，模块标签仅供拆分 prep 使用。"""
+    commands = []
+    module = None
+    for line in iter_physical_lines(text.lstrip("\ufeff")):
         if COMMENT_LINE_RE.match(line):
+            if match := MODULE_PATTERN.match(line):
+                module = match[1].upper()
             continue
-        if BLANK_RE.match(line):
-            continue
-        line = strip_inline_comment(line)
-        if BLANK_RE.match(line):
-            continue
-        commands.extend(_parse_physical_line(line))
+        for cmd in _parse_physical_line(strip_inline_comment(line)):
+            cmd.module = module
+            commands.append(cmd)
     return commands
