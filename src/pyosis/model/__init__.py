@@ -10,6 +10,10 @@ from .schema import Model
 from . import fields
 from .reader import read_model, read_out, expand_ids
 from .quantities import quantities, snapshot, curve_geometry, shape_geometry, tension_ages, section_area
+from .quantities import (
+    main_sections, girder_segments, concrete_grades, web_count, web_total_width,
+    plate_clear_span, web_clear_height, is_diaphragm, line_load_cases,
+)
 from .diff import diff_models
 
 __all__ = [
@@ -20,6 +24,15 @@ __all__ = [
     "expand_ids",
     "quantities",
     "snapshot",
+    "main_sections",
+    "girder_segments",
+    "concrete_grades",
+    "web_count",
+    "web_total_width",
+    "plate_clear_span",
+    "web_clear_height",
+    "is_diaphragm",
+    "line_load_cases",
     "diff_models",
     "curve_geometry",
     "shape_geometry",

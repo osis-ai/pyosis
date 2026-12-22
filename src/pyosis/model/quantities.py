@@ -116,7 +116,7 @@ def _plan_radius(
     return sorted(radii)[len(radii) // 2] if radii else None
 
 
-def _main_sections(model: Model) -> list[dict[str, Any]]:
+def main_sections(model: Model) -> list[dict[str, Any]]:
     return [
         s
         for s in model.sections.values()
@@ -503,7 +503,7 @@ def _beam_width_from_section(sec: dict[str, Any] | None) -> float | None:
     return 2.0 * float(bm) + 2.0 * float(sec.get("bc") or 0.0)
 
 
-def _is_diaphragm(sec: dict[str, Any]) -> bool:
+def is_diaphragm(sec: dict[str, Any]) -> bool:
     return any(k in (sec.get("name") or "") for k in ("横梁", "横隔", "实心"))
 
 
@@ -511,22 +511,22 @@ def _label(no: int, sec: dict[str, Any]) -> str:
     return sec.get("name") or f"截面{no}"
 
 
-def _n_webs(sec: dict[str, Any]) -> int:
+def web_count(sec: dict[str, Any]) -> int:
     t = (sec.get("type") or "").upper()
     if t.startswith("CONVENTIONAL"):
         return (sec.get("n_cell") or 1) + 1
     return 1 if t == "TGIRDER" else 2
 
 
-def _tw_total(sec: dict[str, Any]) -> float | None:
+def web_total_width(sec: dict[str, Any]) -> float | None:
     w = sec.get("tw")
     if w is None:
         return None
-    n = _n_webs(sec)
+    n = web_count(sec)
     return 2 * w + (n - 2) * (sec.get("tw2") or w) if n >= 2 else w
 
 
-def _plate_clear_span(sec: dict[str, Any]) -> float | None:
+def plate_clear_span(sec: dict[str, Any]) -> float | None:
     if sec.get("cells"):
         return max(sec["cells"])
     bb = (sec.get("bb_l") or 0) + (sec.get("bb_r") or 0)
@@ -535,7 +535,7 @@ def _plate_clear_span(sec: dict[str, Any]) -> float | None:
     return (bb - (n + 1) * w) / n if bb and w else None
 
 
-def _web_clear_h(sec: dict[str, Any]) -> float | None:
+def web_clear_height(sec: dict[str, Any]) -> float | None:
     h = sec.get("h")
     if h is None:
         return None
@@ -672,6 +672,7 @@ def _geometry_from_pier_and_beam_nodes(
 
 def _rigid_frame_geometry(
     model: Model,
+    beam_nodes: list[tuple[float, float, float]],
     nodes: dict[int, tuple[float, float, float]],
     sections: list[dict[str, Any]],
     beams: list[dict[str, Any]],
@@ -679,7 +680,6 @@ def _rigid_frame_geometry(
     empty = {"side_spans": None, "main_span": None, "pier_heights": None, "pier_source": None}
     if not nodes:
         return empty
-    beam_nodes = [(x, y, z) for x, y, z in nodes.values() if abs(y) <= 0.5 and abs(z) <= 0.5]
     pier_nodes: list[tuple[float, float, float]] = []
     pier_source: str | None = None
     pier_enos, src = _pier_element_nos(model.element_groups, beams, sections)
@@ -688,7 +688,8 @@ def _rigid_frame_geometry(
         if pier_nodes:
             pier_source = src
     if not pier_nodes:
-        pier_nodes = [(x, y, z) for x, y, z in nodes.values() if z < -0.5 or abs(y) > 0.5]
+        axis = set(beam_nodes)
+        pier_nodes = [xyz for xyz in nodes.values() if xyz not in axis and (xyz[2] < -0.5 or abs(xyz[1]) > 0.5)]
         if pier_nodes:
             pier_source = "coord_heuristic"
     geo = _geometry_from_pier_and_beam_nodes(pier_nodes, beam_nodes)
@@ -1182,7 +1183,7 @@ def _line_kn(raw: dict[str, Any]) -> float:
     return (fzi + fzj) / 2 / 1000
 
 
-def _line_cases(loads: list[dict[str, Any]], *keys: str) -> dict[str, float]:
+def line_load_cases(loads: list[dict[str, Any]], *keys: str) -> dict[str, float]:
     for key in keys:
         cases: dict[str, float] = {}
         for item in loads:
@@ -1251,7 +1252,7 @@ def _stirrup_rows(
             if (no, near) in seen or not st.get("interval") or not st.get("area"):
                 continue
             seen.add((no, near))
-            n_web = _n_webs(sec)
+            n_web = web_count(sec)
             diameter = 2 * math.sqrt(st["area"] / (2 * n_web) / math.pi) * 1000
             rows.append(
                 {
@@ -1269,6 +1270,19 @@ def _stirrup_rows(
     return rows
 
 
+def girder_segments(model: Model) -> list[tuple[dict[str, Any], float, float]]:
+    """按模型顺序返回主梁单元、其中点 X 坐标及空间长度（m）。"""
+    sections = {s["no"] for s in main_sections(model)}
+    segments = []
+    for e in model.elements:
+        if e["type"] != "BEAM3D" or e["sec1"] not in sections:
+            continue
+        a, b = model.nodes.get(e["node1"]), model.nodes.get(e["node2"])
+        if a and b:
+            segments.append((e, (a[0] + b[0]) / 2, math.dist(a, b)))
+    return segments
+
+
 def _beam_mid_x(b: dict[str, Any], nodes: dict[int, tuple[float, float, float]]) -> float:
     n1, n2 = nodes.get(b["node1"]), nodes.get(b["node2"])
     return 0.5 * (n1[0] + n2[0]) if n1 and n2 else 0.0
@@ -1279,11 +1293,12 @@ def _beam_mid_x(b: dict[str, Any], nodes: dict[int, tuple[float, float, float]])
 # ──────────────────────────────────────────────
 
 
-def quantities(model: Model) -> dict[str, Any]:
+def quantities(model: Model, *, fallback_span: float | None = None) -> dict[str, Any]:
     """算出一个模型的全部构造量。
 
     Args:
         model: :func:`pyosis.read_model` 返回的 :class:`Model`。
+        fallback_span: 仅当无法从几何识别主跨时使用的跨径（m）。
 
     Returns:
         dict。键名与 OSIS 构造评分的旧提取结果兼容（``L``、``H_root``、
@@ -1309,7 +1324,7 @@ def quantities(model: Model) -> dict[str, Any]:
     nodes = dict(model.nodes)
     beams = _beams(model)
     all_sections = list(model.sections.values())
-    girder_sections = _main_sections(model)
+    girder_sections = main_sections(model)
 
     h_values = [s["h"] for s in girder_sections if s["h"] is not None]
     tb_values = [s["tb"] for s in girder_sections if s["tb"] is not None]
@@ -1368,7 +1383,14 @@ def quantities(model: Model) -> dict[str, Any]:
         if xs:
             total_length = max(xs) - min(xs)
 
-    rigid = _rigid_frame_geometry(model, nodes, all_sections, beams)
+    # 主梁可采用绝对高程和纵坡。按单元两端的主梁截面识别梁轴，兼容缺少关联信息的旧模型。
+    gsecs = {s["no"]: s for s in girder_sections if s.get("no") is not None}
+    axis_ids = {
+        n for b in beams if b["nSec1"] in gsecs and b["nSec2"] in gsecs
+        for n in (b["node1"], b["node2"]) if n in nodes
+    }
+    axis = [nodes[n] for n in axis_ids] or [xyz for xyz in nodes.values() if abs(xyz[1]) <= 0.5 and abs(xyz[2]) <= 0.5]
+    rigid = _rigid_frame_geometry(model, axis, nodes, all_sections, beams)
 
     t_mid_sec, t_support_sec = _pick_girder_pair(girder_sections, "TGIRDER")
     box_mid_sec, box_support_sec = _pick_girder_pair(girder_sections, "SMALLBOX")
@@ -1424,7 +1446,7 @@ def quantities(model: Model) -> dict[str, Any]:
     )
 
     curved = bool(nodes) and sum(1 for _, y, _ in nodes.values() if abs(y) > 0.5) * 2 > len(nodes)
-    axis_xs = [x for x, y, z in nodes.values() if abs(y) <= 0.5 and abs(z) <= 0.5]
+    axis_xs = [x for x, _, _ in axis]
     bulk_limit = max(8, len(nodes) // 4)
     support_nodes = []
     for b in model.boundaries.values():
@@ -1434,7 +1456,7 @@ def quantities(model: Model) -> dict[str, Any]:
     support_nodes = sorted(set(support_nodes))
     boundary_xs = _merge_xs([nodes[n][0] for n in support_nodes])
     support_xs_out = (
-        _merge_xs([x for x, y, z in nodes.values() if abs(y) > 0.001 or abs(z) > 0.001])
+        _merge_xs([x for n, (x, y, z) in nodes.items() if n not in axis_ids and (abs(y) > 0.001 or abs(z) > 0.001)])
         if not curved
         else []
     )
@@ -1457,7 +1479,9 @@ def quantities(model: Model) -> dict[str, Any]:
         main_span_from_piers=rigid.get("main_span"),
     )
 
-    gsecs = {s["no"]: s for s in girder_sections if s.get("no") is not None}
+    if L is None:
+        L = fallback_span
+
     mid_sec = (
         min((s for s in gsecs.values() if s.get("h")), key=lambda s: s["h"])
         if gsecs
@@ -1472,7 +1496,7 @@ def quantities(model: Model) -> dict[str, Any]:
         and s.get("h") is not None
         and abs(s["h"] - h_root) < 1e-3
         and s.get("tt")
-        and not _is_diaphragm(s)
+        and not is_diaphragm(s)
     ]
     root_sec = min(root_candidates, key=lambda s: s["tt"]) if root_candidates else None
     support_tw = (
@@ -1489,8 +1513,8 @@ def quantities(model: Model) -> dict[str, Any]:
             or not s2
             or s1.get("tw") is None
             or s2.get("tw") is None
-            or _is_diaphragm(s1)
-            or _is_diaphragm(s2)
+            or is_diaphragm(s1)
+            or is_diaphragm(s2)
         ):
             continue
         d = s2["tw"] - s1["tw"]
@@ -1516,16 +1540,17 @@ def quantities(model: Model) -> dict[str, Any]:
     ]
 
     # 梁端横隔板证据
-    beam_xs = [_beam_mid_x(b, nodes) for b in beams]
+    girder = [b for b in beams if b["nSec1"] in gsecs]
+    beam_xs = [_beam_mid_x(b, nodes) for b in girder]
     end_diaphragm_sections, end_diaphragm_loads = [], []
     if beam_xs:
         x0, x1 = min(beam_xs), max(beam_xs)
         h_mid_val = mid_sec["h"] if mid_sec else 0.0
-        for b, x in zip(beams, beam_xs):
+        for b, x in zip(girder, beam_xs):
             sec = gsecs.get(b["nSec1"])
-            if sec and _is_diaphragm(sec) and min(x - x0, x1 - x) <= sec.get("h", 0):
+            if sec and is_diaphragm(sec) and min(x - x0, x1 - x) <= sec.get("h", 0):
                 end_diaphragm_sections.append(_label(b["nSec1"], sec))
-        target_by_lc: dict[str, list[tuple[str, int]]] = {}
+        target_by_lc: dict[str, list[tuple[str, int]]] = {name: [] for name in model.load_cases}
         for item in model.loads:
             entity = _entity(item)
             if entity is not None:
@@ -1534,7 +1559,7 @@ def quantities(model: Model) -> dict[str, Any]:
             def at_end(kind: str, no: int) -> bool:
                 if kind == "NFORCE":
                     return no in nodes and min(nodes[no][0] - x0, x1 - nodes[no][0]) <= h_mid_val + 1e-6
-                ex = {b["no"]: x for b, x in zip(beams, beam_xs)}
+                ex = {b["no"]: x for b, x in zip(girder, beam_xs)}
                 return no in ex and min(ex[no] - x0, x1 - ex[no]) <= h_mid_val + 1e-6
 
             if "端横" in lc or (
@@ -1581,9 +1606,9 @@ def quantities(model: Model) -> dict[str, Any]:
         for s in gsecs.values()
         if s.get("bt_l") and s.get("bt_r")
     ]
-    pavement = _line_cases(model.loads, "铺装")
+    pavement = line_load_cases(model.loads, "铺装")
     if not pavement:
-        pavement = _line_cases(model.loads, "二期")
+        pavement = line_load_cases(model.loads, "二期")
     width = max(widths) if widths else (
         (mid_sec.get("bt_l", 0) or 0) + (mid_sec.get("bt_r", 0) or 0)
         if mid_sec and mid_sec.get("bt_l") and mid_sec.get("bt_r")
@@ -1592,7 +1617,7 @@ def quantities(model: Model) -> dict[str, Any]:
     pavement_load = (
         sum(pavement.values()) / width if pavement and width and width > 1e-12 else None
     )
-    rail = _line_cases(model.loads, "护栏")
+    rail = line_load_cases(model.loads, "护栏")
     guardrail_line = min(rail.values()) if rail else None
 
     stages = model.stages
@@ -1687,10 +1712,10 @@ def quantities(model: Model) -> dict[str, Any]:
             if mid_sec and any(mid_sec.get(k) for k in ("bc_l", "bc_r"))
             else None
         ),
-        "plate_clear_span": _plate_clear_span(mid_sec) if mid_sec else None,
-        "web_clear_h": _web_clear_h(mid_sec) if mid_sec else None,
-        "n_webs": _n_webs(mid_sec) if mid_sec else None,
-        "tw_total": _tw_total(mid_sec) if mid_sec else None,
+        "plate_clear_span": plate_clear_span(mid_sec) if mid_sec else None,
+        "web_clear_h": web_clear_height(mid_sec) if mid_sec else None,
+        "n_webs": web_count(mid_sec) if mid_sec else None,
+        "tw_total": web_total_width(mid_sec) if mid_sec else None,
         "mid_section": _label(mid_sec["no"], mid_sec) if mid_sec else None,
         "root_section": _label(root_sec["no"], root_sec) if root_sec else None,
         "support_tw": support_tw,
@@ -1715,10 +1740,8 @@ def quantities(model: Model) -> dict[str, Any]:
     }
 
 
-def _concrete_grade(model: Model) -> int | None:
-    """主梁混凝土等级：主梁单元(按几何认，同 girder_elements)用得最多的混凝土；认不出主梁时取最高的混凝土等级。"""
-    from ..result.mechanics import girder_elements
-
+def concrete_grades(model: Model) -> dict[int, int]:
+    """混凝土材料号 → 强度等级数值，例如 C55 返回 55。"""
     grades: dict[int, int] = {}
     for no, m in model.materials.items():
         if (m.get("kind") or "").upper() != "CONC":
@@ -1728,11 +1751,21 @@ def _concrete_grade(model: Model) -> int | None:
             match = re.fullmatch(r"C(\d+)", grade.strip())
             if match:
                 grades[no] = int(match.group(1))
+    return grades
+
+
+def _concrete_grade(model: Model) -> int | None:
+    """主梁混凝土等级：主梁单元(按几何认，同 girder_elements)用得最多的混凝土；认不出主梁时优先取实际用量最多的混凝土等级。"""
+    from ..result.mechanics import girder_elements
+
+    grades = concrete_grades(model)
     if not grades:
         return None
     beams = _beams(model)
     girder, _ = girder_elements([[no, *xyz] for no, xyz in model.nodes.items()], beams)
     used = Counter(b["mat"] for b in beams if b["no"] in girder and b["mat"] in grades)
+    if not used:
+        used = Counter(b["mat"] for b in beams if b["mat"] in grades)
     return grades[used.most_common(1)[0][0]] if used else max(grades.values())
 
 

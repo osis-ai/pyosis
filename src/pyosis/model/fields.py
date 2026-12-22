@@ -256,5 +256,6 @@ def parse(command: str, values: list[str]) -> dict[str, Any] | None:
         if variadic is not None and name == variadic:
             out[name] = [convert(v) for v in values[i:]]
             break
-        out[name] = convert(values[i])
+        # 名称可为纯数字（如截面名 001、33.6），不能转成编号或尺寸。
+        out[name] = values[i].strip() if name == "name" and command.lower() in ("sec", "section") else convert(values[i])
     return out

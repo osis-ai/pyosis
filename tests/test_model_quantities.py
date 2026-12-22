@@ -54,7 +54,9 @@ def _close(a, b, tol: float = 1e-6) -> bool:
 # ── 读模型 ──────────────────────────────────────────────
 
 def test_model_matches_baseline():
-    assert _norm(_model().to_dict()) == _baseline()["model"]
+    expected = _baseline()["model"]
+    expected["source"] = str(OUT)  # 基线生成机器的工作目录与当前检出位置无关
+    assert _norm(_model().to_dict()) == expected
 
 
 def test_section_sides_follow_command_order():
@@ -324,3 +326,31 @@ def test_estimate_self_weight():
     assert weight > 0
     expected = q["section_area_avg"] * q["total_length"] * 26.0
     assert math.isclose(weight, expected, rel_tol=0.05), (weight, expected)
+
+
+def test_read_out_bytes_and_sloping_rigid_frame():
+    for elevation, slope in [(0, 0), (166.5, -0.01), (0, 0.01)]:
+        commands = ["Section,1,梁,CONVENTIONALBOX,4;", "Section,2,墩,RECT,3;"]
+        for i, x in enumerate([0.24, 95, 185, 275, 369.76], 1):
+            commands.append(f"Node,{i},{x},0,{elevation + slope*x};")
+            if i > 1:
+                commands.append(f"Element,{i},BEAM3D,{i-1},{i},1,1,1;")
+        for i, x in enumerate([90.25, 99.75, 270.25, 279.75], 1):
+            top = elevation + slope * (95 if x < 185 else 275) - 10
+            commands.extend([f"Node,{10*i},{x},0,{top};", f"Node,{10*i+1},{x},0,{top-60};",
+                             f"Element,{10*i},BEAM3D,{10*i},{10*i+1},1,2,2;"])
+        for encoding in ("utf-8-sig", "gbk"):
+            model = read_out("\n".join(commands).encode(encoding))
+            assert model.sections[1]["name"] == "梁"
+            q = quantities(model, fallback_span=999)
+            assert q["L"] == 180
+            assert q["span_lengths"] == [95, 180, 95]
+            assert [round(h, 6) for h in q["pier_heights"]] == [60, 60]
+            assert 185 not in q["support_xs"]
+
+
+def test_numeric_section_name_is_not_height():
+    model = read_out("Sec,1,001,CONVENTIONALBOX,1.8;\nSec,2,33.6,CONVENTIONALBOX,3.6;")
+    assert model.sections[1]["name"] == "001"
+    assert model.sections[2]["name"] == "33.6"
+    assert quantities(model)["H_root"] == 3.6

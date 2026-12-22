@@ -38,8 +38,7 @@ _STRAND_AREA_MM2 = {
 }
 
 
-def _read_text(path: str | Path) -> str:
-    raw = Path(path).read_bytes()
+def _decode_out(raw: bytes) -> str:
     for encoding in ("utf-8-sig", "utf-8", "gbk"):
         try:
             return raw.decode(encoding)
@@ -317,8 +316,10 @@ def _stage(model: Model, no: int) -> dict[str, Any]:
     )
 
 
-def read_out(text: str, source: str | None = None) -> Model:
-    """把一段 .out 文本读成 :class:`Model`。"""
+def read_out(text: str | bytes, source: str | None = None) -> Model:
+    """从 .out 文本或文件字节读取模型，支持 UTF-8、UTF-8 BOM 和 GBK。"""
+    if isinstance(text, bytes):
+        text = _decode_out(text)
     model = Model(source=source)
     deferred: list[tuple[str, dict[str, Any]]] = []  # 组定义、边界指派，读完全部实体后回放
 
@@ -568,7 +569,7 @@ def read_model(path: str | Path | None = None) -> Model:
     """
     if path is not None:
         path = Path(path)
-        return read_out(_read_text(path), source=str(path))
+        return read_out(path.read_bytes(), source=str(path))
 
     from ..core.engine import OSISEngine
 
@@ -576,7 +577,7 @@ def read_model(path: str | Path | None = None) -> Model:
     tmp = os.path.join(tmp_dir, "OSIS.out")
     try:
         OSISEngine().export_apdl(tmp)
-        return read_out(_read_text(tmp), source=None)
+        return read_out(Path(tmp).read_bytes(), source=None)
     finally:
         try:
             os.unlink(tmp)
