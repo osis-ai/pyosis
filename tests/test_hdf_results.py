@@ -1,4 +1,4 @@
-"""离线创建微型 2.1.0 结果库，不需要 OSIS 或真实工程。"""
+"""离线创建微型结果库，不需要 OSIS 或真实工程。"""
 import h5py
 import numpy as np
 import pytest
@@ -8,11 +8,11 @@ from pyosis.result import ResultManager
 
 @pytest.fixture
 def store(tmp_path):
-    path = tmp_path / 'ResultHdf' / 'project.h5'
+    path = tmp_path / 'ResultHdf' / 'osisResult.h5'
     path.parent.mkdir()
     with h5py.File(path, 'w') as f:
         f['meta/schema_name'] = ['YIL_ResultStore']
-        f['meta/schema_version'] = ['2.1.0']
+        f['meta/schema_version'] = ['5.2.0']
         f['meta/write_status'] = ['committed']
         f['meta/check_run_id'] = [7]
         f['meta/check_run_status'] = ['committed']
@@ -25,6 +25,9 @@ def store(tmp_path):
         idx['result_kind'] = ['loadcase', 'loadcase', 'envelope', 'modal']
         stage = f.create_group('stage_store/8')
         stage['stage_name'] = ['阶段']
+        stage['meta/stage_id'] = [8]
+        f['catalog/stages/8/mesh_rev'] = [2]
+        f.create_group('mesh/revisions/1')
         stage['meta/write_status'] = ['committed']
         stage['indices/active_node_membership/node_id'] = [11, 48, 109]
         stage['indices/active_elem_membership/elem_id'] = [88, 33]
@@ -82,6 +85,12 @@ def store(tmp_path):
     return path
 
 
+def test_catalog(store):
+    from pyosis.result import hdf
+    assert hdf.result_path(store.parent.parent) == store
+    assert hdf.catalog(store) == {'cases': ['合计'], 'envelopes': ['MinMax'], 'modal': ['_自振模态_阶段']}
+
+
 def test_offline_ordinary(store, monkeypatch):
     from pyosis.project import interface
     monkeypatch.setattr(interface, 'get_project_directory', lambda: pytest.fail('意外访问 OSIS'))
@@ -120,6 +129,16 @@ def test_engine_uses_file_and_reopens_after_new_run(store, monkeypatch):
     assert r.check_all() == {}
 
 
+def test_envelope_uses_stage_mesh(store):
+    with h5py.File(store, 'r+') as f:
+        g = f.create_group('stage_store/8/envelopes/1/array_core/checkpoint_stress')
+        g['slot_ids'] = [8]
+        g['offsets'] = [0, 2]
+        g['keys'] = [33, 1, 13, 0, 33, 2, 14, 0]
+        g['values'] = np.arange(16)
+    assert ResultManager(store).envelope('MinMax', kind='stress').node.tolist() == [48, 109]
+
+
 def test_minmax_is_not_a_check(store):
     r = ResultManager(store.parent.parent.with_suffix('.sis'))
     env = r.envelope('MinMax')
@@ -132,7 +151,7 @@ def test_minmax_is_not_a_check(store):
 
 
 @pytest.mark.parametrize('key,value', [
-    ('meta/write_status', 'writing'), ('meta/schema_version', '3.0.0'),
+    ('meta/write_status', 'writing'), ('meta/schema_name', 'other'),
     ('meta/check_run_status', 'failed'), ('stored_checks/check_7/write_status', 'pending'),
     ('stored_checks/check_7/status', 2), ('stored_checks/check_7/status', 99),
     ('stored_checks/check_7/row_count', 3), ('stored_checks/check_7/valid', 4),
@@ -151,11 +170,11 @@ def test_missing_file_no_fallback(tmp_path, monkeypatch):
     monkeypatch.setattr(manager.routes, 'node_displacement_df', lambda *args: 'legacy')
     marker = tmp_path / 'OSIS.out'
     marker.write_bytes(b'VERSION: 5.02')
-    with pytest.raises(RuntimeError, match='project.h5'):
+    with pytest.raises(RuntimeError, match='osisResult.h5'):
         ResultManager().node_displacement()
     marker.write_bytes(b'VERSION: 5.01')
     assert ResultManager().node_displacement() == 'legacy'
-    with pytest.raises(RuntimeError, match='project.h5'):
+    with pytest.raises(RuntimeError, match='osisResult.h5'):
         ResultManager(tmp_path).node_displacement()
 
 

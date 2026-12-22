@@ -1,7 +1,8 @@
-"""只读 OSIS ResultHdf/project.h5。每次查询结束即关闭文件，允许下一轮重新求解。"""
+"""只读 OSIS ResultHdf/osisResult.h5。每次查询结束即关闭文件，允许下一轮重新求解。"""
 from __future__ import annotations
 
 import warnings
+from collections import Counter
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -20,6 +21,16 @@ _PUBLIC = dict(zip(_COMPONENTS['checkpoint_stress'], 'sxFx sxMy sxMz sxComp syFy
 _PUBLIC['mb'] = 'mw'
 
 
+def result_path(project: str | Path) -> Path:
+    """从工程目录、.sis 或 .h5 路径定位求解结果文件。"""
+    root = Path(project)
+    if root.suffix.lower() == '.h5':
+        return root
+    if root.suffix.lower() == '.sis':
+        root = root.with_suffix('')
+    return root / 'ResultHdf' / 'osisResult.h5'
+
+
 @contextmanager
 def open_store(path: Path):
     # 延迟加载原生 HDF5 库，避免建模和旧版在线接口依赖 DLL 加载。
@@ -30,9 +41,8 @@ def open_store(path: Path):
     try:
         with h5py.File(path, 'r') as file:
             meta = file['meta']
-            schema = meta['schema_name'].asstr()[0], meta['schema_version'].asstr()[0]
-            if schema != ('YIL_ResultStore', '2.1.0'):
-                raise ValueError(f'未适配结果格式 {schema}')
+            if meta['schema_name'].asstr()[0] != 'YIL_ResultStore':
+                raise ValueError('文件不是 OSIS 求解结果库')
             if meta['write_status'].asstr()[0] != 'committed':
                 raise ValueError('求解结果未写完')
             yield file
@@ -88,6 +98,25 @@ def _select(file, kind, requested):
         yield stage, group, canonical, aliases
 
 
+def catalog(path: Path) -> dict[str, list[str]]:
+    """只读索引。返回能直接传给结果查询的名称，重名时带阶段前缀。"""
+    out = {}
+    with open_store(path) as file:
+        for kind, key in (("loadcase", "cases"), ("envelope", "envelopes"), ("modal", "modal")):
+            items = [(name, aliases) for _, _, name, aliases in _select(file, kind, None)]
+            counts = Counter(alias for _, aliases in items for alias in aliases)
+            names = []
+            for name, aliases in items:
+                if name not in aliases or counts[name] != 1:
+                    matches = [a for a in aliases if a.endswith(f"::{name}") and counts[a] == 1]
+                    if len(matches) != 1:
+                        raise ValueError(f"无法唯一定位 {kind} 结果 {name}")
+                    name = matches[0]
+                names.append(name)
+            out[key] = sorted(names)
+    return out
+
+
 def _frame(file, kind, keys, data):
     labels = file[f'dictionaries/result_components/{kind}/component_name'].asstr()[:].tolist()
     if (len(set(labels)) != len(labels) or data.ndim != 2 or data.shape[1] != len(labels)
@@ -98,13 +127,12 @@ def _frame(file, kind, keys, data):
     return pd.DataFrame(keys)
 
 
-def _stress_keys(file, elements, positions, points, regions, rev=0):
+def _stress_keys(file, stage, elements, positions, points, regions):
     if np.any(regions != 0) or not np.isin(positions, [1, 2]).all() or not np.isin(points, range(1, 15)).all():
         raise ValueError('尚未适配此应力分区、验算位置或应力点')
-    revisions = file['mesh/revisions']
-    if not rev and len(revisions) != 1:
-        raise ValueError('无法唯一确定应力网格版本')
-    mesh = revisions[str(rev) if rev else next(iter(revisions))]
+    sid = stage['meta/stage_id'][0]
+    rev = file[f'catalog/stages/{sid}/mesh_rev'][0]
+    mesh = file[f'mesh/revisions/{rev}']
     if mesh['write_status'].asstr()[0] != 'committed':
         raise ValueError('网格未写完')
     table = mesh['elements']
@@ -174,15 +202,15 @@ def _ordinary(file, stage, case, kind, by_part):
         rows = group['elem_row_index'][:]
         if np.any(rows < 0):
             raise ValueError('非法单元行号')
-        keys = _stress_keys(file, ids[rows], group['check_pos_id'][:], group['stress_point_id'][:],
-                            group['region_id'][:], case['meta'].attrs['mesh_rev'])
+        keys = _stress_keys(file, stage, ids[rows], group['check_pos_id'][:], group['stress_point_id'][:],
+                            group['region_id'][:])
     return _frame(file, kind, keys, data)
 
 _ENVELOPES = {'force': ('elem_force', 2), 'stress': ('checkpoint_stress', 4),
               'displacement': ('node_disp', 1), 'reaction': ('boundary_react', 3)}
 
 
-def _envelope(file, group, kind):
+def _envelope(file, stage, group, kind):
     # 原始槽标签来自文件，不能把位移槽名直接改写成内力分量。
     key, width = _ENVELOPES[kind]
     if f'array_core/{key}' not in group:
@@ -200,7 +228,7 @@ def _envelope(file, group, kind):
     data = core['values'][:].reshape(offsets[-1], -1)
     columns = dict(component=np.repeat([labels[i] for i in ids], np.diff(offsets)))
     if kind == 'stress':
-        columns.update(_stress_keys(file, *raw))
+        columns.update(_stress_keys(file, stage, *raw))
     elif kind == 'force':
         columns.update(ele=raw[0], node=raw[1])
     elif kind == 'displacement':
@@ -276,7 +304,7 @@ def query(path, kind, name, strict, *, by_part=False, envelope=None):
             names = _tendon_names(file)
         for stage, group, canonical, aliases in _select(file, category, requested):
             if category == 'envelope':
-                frame = _envelope(file, group, envelope)
+                frame = _envelope(file, stage, group, envelope)
             elif kind == 'modal':
                 frame = _modal(group, canonical)
             elif kind == 'tendon_loss':

@@ -1,4 +1,4 @@
-"""YIL_ResultStore 2.1 的已提交验算表。数值按 field_id 解释，不依赖显示顺序。"""
+"""YIL_ResultStore 的已提交验算表。数值按 field_id 解释，不依赖显示顺序。"""
 import numpy as np
 import pandas as pd
 

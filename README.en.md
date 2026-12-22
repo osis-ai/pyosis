@@ -292,7 +292,7 @@ engine.display.set_plsm(1)              # 0 = off, 1 = on
 
 After solving, query analysis results through `engine.result`. All methods return pandas DataFrames.
 
-OSIS 5.2 reads `ResultHdf/project.h5` directly. Use `engine.result` for the current project or `ResultManager(project_dir)` from `pyosis.result` for offline access. See [HDF5 format and scope](docs/hdf_results.md).
+OSIS 5.2 reads `ResultHdf/osisResult.h5` directly. Use `engine.result` for the current project or `ResultManager(project_dir)` from `pyosis.result` for offline access. See [HDF5 format and scope](docs/hdf_results.md).
 
 ```python
 # Node displacement (omit name to get every load case)
@@ -335,7 +335,7 @@ HDF5 envelopes expose the stored slot name as `component`. Use `stage::name` for
 # List stored checks offline and load an individual table
 from pyosis.result import ResultManager
 
-r = ResultManager(r"D:\bridge\ResultHdf\project.h5")  # also accepts a project directory or .sis path
+r = ResultManager(r"D:\bridge\ResultHdf\osisResult.h5")  # also accepts a project directory or .sis path
 for name in r.check_names():
     if "抗弯" in name:
         print(r.check(name).head())

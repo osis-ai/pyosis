@@ -23,12 +23,8 @@ class ResultManager:
             project = interface.get_project_directory()
             if not project:
                 raise RuntimeError("获取项目目录失败，请检查 OSIS 是否已登录")
+        path = hdf.result_path(project)
         root = Path(project)
-        if root.suffix.lower() == '.h5':
-            return root
-        if root.suffix.lower() == '.sis':
-            root = root.with_suffix('')
-        path = root / 'ResultHdf' / 'project.h5'
         # 只对明确的旧版在线工程保留原路径。新版缺文件、损坏或未提交都不回退。
         if project_dir is None and self._project_dir is None and not path.exists() and (root / 'OSIS.out').is_file():
             with (root / 'OSIS.out').open('rb') as stream:
