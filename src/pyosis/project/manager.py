@@ -68,8 +68,8 @@ class ProjectManager:
         '''保存当前项目
 
         Args:
-            filepath (str): 工程文件路径。为空时使用当前项目路径；
-                非空时使用传入路径，并将转换为绝对路径。
+            filepath (str): 一般不传，直接保存当前工程（发送不带路径的 /Save）。
+                传入时须是当前工程文件路径，换路径保存用 save_as。
 
         Returns:
             None
@@ -77,9 +77,8 @@ class ProjectManager:
         Raises:
             RuntimeError: 保存失败时抛出异常
         '''
-        if not filepath:
-            filepath = self._current_project_file()
-        ok, err = save_project(os.path.abspath(filepath))
+        # 不带路径：引擎按字符串比较路径，正反斜杠不同会被当成不同工程
+        ok, err = save_project(os.path.abspath(filepath) if filepath else None)
         if not ok:
             raise RuntimeError(f"保存项目失败: {err}")
 
@@ -126,11 +125,6 @@ class ProjectManager:
             return get_project_directory()
         except Exception as e:
             raise RuntimeError(f"获取项目目录失败: {e}")
-
-    def _current_project_file(self) -> str:
-        """由当前项目目录推导工程文件路径（目录同名 .sis）。"""
-        directory = self.get_directory().rstrip("\\/")
-        return f"{directory}.sis"
 
     def __repr__(self) -> str:
         return "ProjectManager()"

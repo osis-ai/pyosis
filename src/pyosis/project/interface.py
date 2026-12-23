@@ -42,13 +42,12 @@ def create_project(type, filePath) -> Tuple[bool, str]:
     pass
 
 @REGISTRY.register("/Save")
-def save_project(filePath) -> Tuple[bool, str]:
+def save_project(filePath: str | None = None) -> Tuple[bool, str]:
     """
     保存项目
     
     Args:
-        filePath: 工程文件路径。为空时由上层补全为当前工程路径；
-            非空时使用该路径。
+        filePath: 工程文件路径，None 时发送不带路径的 /Save，保存当前工程
 
     Returns: 
         Tuple[bool, str]

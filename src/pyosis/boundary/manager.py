@@ -27,6 +27,7 @@ type_name 仍可正确取名。真实取值以 PrepEnum::Boundary 为准（见 c
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -926,7 +927,7 @@ class BoundaryManager(BasicManager):
 
         Args:
             no: 边界编号，None 时自动分配
-            coor: 局部坐标系编号，"" 代表缺省（使用全局坐标系）
+            coor: 局部坐标系编号（不是约束标志），"" 代表缺省（使用全局坐标系）
             x: UX 方向约束标志，0 = 释放，1 = 约束
             y: UY 方向约束标志，0 = 释放，1 = 约束
             z: UZ 方向约束标志，0 = 释放，1 = 约束
@@ -939,13 +940,17 @@ class BoundaryManager(BasicManager):
             GeneralBoundary 对象
 
         Examples:
-            >>> boundary_manager.create_general(None, x=1, y=1, z=1)
+            >>> boundary_manager.create_general(None, x=1, y=1, z=1, rx=0, ry=0, rz=0, rw=0)
         '''
         if no is None:
             no = self._next_no()
+        if coor == 0:
+            warnings.warn("create_general 的第 2 个参数是坐标系编号，不是约束标志；收到 0，按全局坐标系处理。"
+                          "若本意是约束标志，后面的约束已整体错位，请改用 x=、y= 等关键字传参。", stacklevel=2)
         ok, err = osis_boundary_general(no, "GENERAL", coor or "", x, y, z, rx, ry, rz, rw)
         if not ok:
-            raise RuntimeError(f"创建一般边界 {no} 失败: {err}")
+            hint = "（第 2 个参数是坐标系编号，约束请用 x=、y= 等关键字传参）" if "空间坐标系" in str(err) else ""
+            raise RuntimeError(f"创建一般边界 {no} 失败: {err}{hint}")
         return self.get(no)  # type: ignore[return-value]
 
     def create_master_slave(
