@@ -20,6 +20,7 @@
 from __future__ import annotations
 
 import os
+import warnings
 from typing import Any
 
 from .apdl_sync import ApdlSessionStore, perform_apdl_sync
@@ -296,13 +297,18 @@ class OSISEngine:
     def solve(self, timeout: float | None = None) -> None:
         """求解工程
 
+        求解成功但 OSIS 有提示（如钢筋点不在截面内被忽略）时发 UserWarning。
+
         Args:
             timeout: HTTP 超时秒数；不传则用 set_timeout() 的全局设置，
                 未设置时用 Solve 命令的缺省值 3600
         """
         ok, err = osis_solve(timeout=timeout)
         if not ok:
-            raise RuntimeError(f"求解失败: {err}")
+            hint = "（钢束形状创建后要调用 .layout(...) 才算布置；已布置则检查曲线控制点）" if "几何造型失败" in str(err) else ""
+            raise RuntimeError(f"求解失败: {err}{hint}")
+        if err and err != "queued":
+            warnings.warn(f"求解成功，但 OSIS 提示: {err}", stacklevel=2)
 
     def replot(self) -> None:
         """重新绘制窗口"""

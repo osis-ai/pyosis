@@ -382,6 +382,8 @@ class LoadCase:
     ) -> LoadCase:
         '''添加线荷载
 
+        力和弯矩用当前单位制（默认 N、m，11.5 kN/m 写 11500）。
+
         Args:
             entity (int): 单元编号
             coord_system (int): 坐标系
@@ -873,8 +875,8 @@ class LoadCase:
                 * END = 终点张拉
             tension_force_type (str): 张拉力类型
                 * ST = 应力
-                * IF = 内力
-            beg (float): 应力或内力值；两端张拉时为起点值，单端张拉时为唯一张拉值
+                * IF = 内力，填每根钢绞线的力，不是整束的力
+            beg (float): 应力或内力值，用当前单位制（默认 N、m，即 Pa 和 N，1395 MPa 写 1395e6）；两端张拉时为起点值，单端张拉时为唯一张拉值
             end (float): 两端张拉时为终点值；单端张拉时按命令流字段序表示 GroutAfter
             n_grout_after (int): 延后灌浆阶段数，整数且 ≥ 0，缺省为 0，非 0 表示在后几个阶段灌浆；
                 单端张拉时优先于 end
@@ -2024,6 +2026,8 @@ class TendonShapeManager(BasicManager):
     ) -> TendonShape:
         '''定义钢束形状-3D样条
 
+        创建后必须在返回的对象上调用 layout()，否则求解报"几何造型失败"。
+
         Args:
             name (str): 名称
             n_num (int): 钢束数量
@@ -2051,6 +2055,8 @@ class TendonShapeManager(BasicManager):
         curve_name: str,
     ) -> TendonShape:
         '''定义钢束形状-3D圆弧
+
+        创建后必须在返回的对象上调用 layout()，否则求解报"几何造型失败"。
 
         Args:
             name (str): 名称
@@ -2080,6 +2086,8 @@ class TendonShapeManager(BasicManager):
         *param: str | int | float,
     ) -> TendonShape:
         '''定义钢束形状-2D圆弧
+
+        创建后必须在返回的对象上调用 layout()，否则求解报"几何造型失败"。
 
         Args:
             name (str): 名称
