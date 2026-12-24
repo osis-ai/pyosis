@@ -172,3 +172,9 @@ fields.method("Section", ["1", "跨中", "CONVENTIONALBOX", "2.6"])
 
 服务器会固定 osis-python 版本，上述接口发版后保持稳定；`Model` 与
 `quantities()` 只增键不改语义。
+
+## 设计参数表
+
+`check_design()` 检查 `<项目目录>/py/设计参数.json`，再从引擎读回模型逐项对照，返回问题列表，空列表为通过；`table_only=True` 只查表。格式见 `pyosis.model.design.EXAMPLE`。
+
+对照梁长、支座位置、混凝土等级、截面外形和面积、钢束束数/根数/竖弯/张拉应力/孔道系数、恒载合计、空工况，以及截面有没有普通钢筋。按直线桥、x 为顺桥向处理；沿梁底自动布置的钢束按控制点坐标对照。

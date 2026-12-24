@@ -15,6 +15,7 @@ from .quantities import (
     plate_clear_span, web_clear_height, is_diaphragm, line_load_cases,
 )
 from .diff import diff_models
+from .design import check_design, check_model, check_table
 
 __all__ = [
     "Model",
@@ -36,6 +37,9 @@ __all__ = [
     "is_diaphragm",
     "line_load_cases",
     "diff_models",
+    "check_design",
+    "check_model",
+    "check_table",
     "curve_geometry",
     "shape_geometry",
     "tension_ages",
