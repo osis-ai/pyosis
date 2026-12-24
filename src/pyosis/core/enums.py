@@ -122,6 +122,8 @@ class MaterialCode(OsisEnum):
     GB50010_2002 = 16
     CUSTOM = 17
     CJJ112011_19 = 18
+    MHT5063_2023 = 21
+    TB10092_2017 = 22
 
     UNASSIGNED = 0      # 兼容旧拼写
 
@@ -344,6 +346,16 @@ class LiveGradeType(OsisEnum):
     CT300 = 20
     CT420 = 21
     CRQ = 22             # 城-人群
+    FIRE_TRUCK = 23      # 机场消防车（MH/T 5063-2023）
+    TRACTOR = 24         # 机场牵引车
+    TANKER = 25          # 机场油罐车
+    X = 26               # 自定义任意活载（逐轴逐轮）
+    AIRCRAFT_I = 27      # 飞机荷载模型 I～VI
+    AIRCRAFT_II = 28
+    AIRCRAFT_III = 29
+    AIRCRAFT_IV = 30
+    AIRCRAFT_V = 31
+    AIRCRAFT_VI = 32
 
     UNASSIGNED = 0       # 兼容旧拼写
 
@@ -357,6 +369,7 @@ class LiveTypeForCustom(OsisEnum):
     VEHICLE = 1          # 车辆
     TRAIN = 2            # 列车
     CROWD = 3            # 人群
+    X = 4                # 任意活载（逐轴逐轮）
 
 
 class AnalysisType(OsisEnum):

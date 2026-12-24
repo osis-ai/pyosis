@@ -408,6 +408,24 @@ def osis_load_utemp(eType: str="UTEMP", strLCName: str="自定义工况1", nEnti
     pass
 
 @REGISTRY.register("Load")
+def osis_load_systemtemp(eType: Literal["SYSTEMTEMP", "STEMP"]="SYSTEMTEMP", strLCName: str="自定义工况1", eDirect: Literal["X", "Y", "Z"]="X", dTemp: float=1.0, dLength: float=None):
+    '''
+    创建或修改系统温度荷载，作用于全部适用单元
+
+    命令流：Load, SYSTEMTEMP, LC, X/Y/Z, temp, length
+
+    Args:
+        eType (str): 荷载类型，SYSTEMTEMP 或简写 STEMP
+        strLCName (str): 荷载工况名称
+        eDirect (str): 单元坐标系方向，X = 整体升降温（梁、桁架、板壳），Y / Z = 横向梯度（仅梁）
+        dTemp (float): 温差值，正为升温
+        dLength (float): Y/Z 方向的正高度，缺省自动通过截面计算；X 方向忽略
+    Returns:
+        tuple (bool, str): 是否成功，失败原因
+    '''
+    pass
+
+@REGISTRY.register("Load")
 def osis_load_gtemp(eType: str="GTEMP", strLCName: str="自定义工况1", nEntity: int=1, eDirect: Literal["Y", "Z"]="Y", eGTempType: Literal["R", "T", "C", "B"]="R", nNum: int=1, param: list=["", 10, 10, 0, 0]):
     '''
     创建或修改梯度温度荷载
@@ -642,7 +660,7 @@ def osis_load_plane(eType: Literal["Plane"]="Plane", strLCName: str="自定义�
     pass
 
 @REGISTRY.register("LoadDel")
-def osis_load_del(eType: Literal["GRAVITY", "NFORCE", "LINE", "BLINE", "DISTRB", "PTF", "PTM", "DISPLACEMENT", "INITIAL", "UTEMP", "GTEMP", "PST", "CFORCE", "ESRFC", "FP", "PLANE"]="NFORCE", strLCName: str="自定义工况1", entity: int|str=None):
+def osis_load_del(eType: Literal["GRAVITY", "NFORCE", "LINE", "BLINE", "DISTRB", "PTF", "PTM", "DISPLACEMENT", "INITIAL", "UTEMP", "SYSTEMTEMP", "STEMP", "GTEMP", "PST", "CFORCE", "ESRFC", "FP", "PLANE"]="NFORCE", strLCName: str="自定义工况1", entity: int|str=None):
     '''
     删除荷载
 

@@ -58,6 +58,7 @@ from .static import (
     osis_load_displacement,
     osis_load_initial,
     osis_load_utemp,
+    osis_load_systemtemp,
     osis_load_gtemp,
     osis_load_pst,
     osis_load_pst_single,
@@ -264,6 +265,8 @@ class LoadCase:
         "DISPLACEMENT": "create_displacement",
         "INITIAL":      "create_initial_force",
         "UTEMP":        "create_uniform_temperature",
+        "SYSTEMTEMP":   "create_system_temperature",
+        "STEMP":        "create_system_temperature",
         "GTEMP":        "create_gradient_temperature",
         "PST":          "create_prestress",
         "CFORCE":       "create_cable_force",
@@ -734,6 +737,34 @@ class LoadCase:
             raise RuntimeError(f"添加均匀温度荷载到工况 {self.name} 失败: {err}")
         return self.refresh()
 
+    def create_system_temperature(
+            self,
+            direct: Literal["X", "Y", "Z"] = "X",
+            temp: float = 1.0,
+            length: float = None,
+    ) -> LoadCase:
+        '''添加系统温度荷载，作用于全部适用单元（整体升降温用它，不必逐单元加 UTEMP）
+
+        同一工况重复添加时后一次覆盖前一次；与 UTEMP 作用到同一单元时温度增量相加。
+
+        Args:
+            direct (str): 单元坐标系方向
+                * X: 整体升降温，作用于梁、桁架和板壳
+                * Y / Z: 横向梯度温度，只作用于梁
+            temp (float): 温差值，正为升温
+            length (float): Y/Z 方向的正高度，为 None 则自动通过截面计算；X 方向忽略
+
+        Returns:
+            更新后的 LoadCase 对象
+
+        Raises:
+            RuntimeError: 添加失败时抛出异常
+        '''
+        ok, err = osis_load_systemtemp("SYSTEMTEMP", self.name, direct, temp, length)
+        if not ok:
+            raise RuntimeError(f"添加系统温度荷载到工况 {self.name} 失败: {err}")
+        return self.refresh()
+
     def create_gradient_temperature(
             self,
             entity: int,
@@ -1202,7 +1233,7 @@ class LoadCase:
 
     def delete(
             self,
-            load_type: Literal["GRAVITY", "NFORCE", "LINE", "BLINE", "DISTRB", "PTF", "PTM", "DISPLACEMENT", "INITIAL", "UTEMP", "GTEMP", "PST", "CFORCE", "ESRFC", "FP", "PLANE"],
+            load_type: Literal["GRAVITY", "NFORCE", "LINE", "BLINE", "DISTRB", "PTF", "PTM", "DISPLACEMENT", "INITIAL", "UTEMP", "SYSTEMTEMP", "STEMP", "GTEMP", "PST", "CFORCE", "ESRFC", "FP", "PLANE"],
             entity: int | str | None = None
     ) -> None:
         '''删除荷载
@@ -1218,15 +1249,15 @@ class LoadCase:
                 * GTEMP = 梯度温度荷载
                 * PST = 预应力荷载
                 * CFORCE = 索力荷载
-            entity (int|str): 要删除的荷载所作用的节点/单元/钢束形状编号。load_type 为 GRAVITY 时填 None
+            entity (int|str): 要删除的荷载所作用的节点/单元/钢束形状编号。load_type 为 GRAVITY、SYSTEMTEMP、STEMP 时填 None
 
         Raises:
-            TypeError: 删除非 GRAVITY 荷载时未指定 entity
+            TypeError: 删除 GRAVITY、SYSTEMTEMP、STEMP 以外的荷载时未指定 entity
             RuntimeError: 删除失败时抛出异常
         '''
         t = load_type.strip().upper()
-        if t == "GRAVITY":
-            ok, err = osis_load_del("GRAVITY", self.name, None)
+        if t in ("GRAVITY", "SYSTEMTEMP", "STEMP"):
+            ok, err = osis_load_del(t, self.name, None)
         else:
             if entity is None:
                 raise TypeError(

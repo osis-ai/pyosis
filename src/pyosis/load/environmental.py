@@ -352,6 +352,11 @@ def osis_seast_anal_inc_wind(
     pass
 
 
+@REGISTRY.register("SeastateOptDel")
+def osis_seastate_opt_del():
+    """删除海况全局参数"""
+
+
 @REGISTRY.register("SeastateOpt")
 def osis_seastate_opt(dWaterDepth: float, dMudlineElevation: float, dWaterDensity: float, eVerticalDirection: Literal["Z"] = "Z"):
     """
@@ -922,6 +927,16 @@ class SeastAnalManager:
         ok, err = osis_seastate_opt(water_depth, mudline_elevation, water_density, vertical_direction)
         if not ok:
             raise RuntimeError(f"设置海况全局参数失败: {err}")
+
+    def sea_state_opt_del(self) -> None:
+        """删除海况全局参数
+
+        Raises:
+            RuntimeError: 删除失败时抛出异常
+        """
+        ok, err = osis_seastate_opt_del()
+        if not ok:
+            raise RuntimeError(f"删除海况全局参数失败: {err}")
 
     def __repr__(self) -> str:
         return "SeastAnalManager()"

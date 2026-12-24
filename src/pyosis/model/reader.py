@@ -447,11 +447,19 @@ def from_calls(calls: Iterable[PythonCall], source: str | None = None) -> Model:
             )
         elif name == "StgLc":
             no = _int(raw.get("no"))
-            if no is None or _int(raw.get("op"), 0) != 1:
+            if no is None:
                 continue
-            _stage(model, no)["loadcases"].append(
-                {"name": raw.get("lc_name"), "activated": _int(raw.get("type"), 0) == 1}
-            )
+            record = {"name": raw.get("lc_name"), "activated": _int(raw.get("type"), 0) == 1}
+            # 5.2 生效时点；缺省即 FIRST，不写出，旧模型的快照不变
+            if raw.get("time") not in (None, "", "FIRST"):
+                record["time"] = raw["time"]
+            loadcases = _stage(model, no)["loadcases"]
+            if str(raw.get("op")).upper() == "EDIT":
+                for i, old in enumerate(loadcases):
+                    if old["name"] == record["name"]:
+                        loadcases[i] = record
+            elif _int(raw.get("op"), 0) == 1:
+                loadcases.append(record)
         elif name == "StgAnal":
             no = _int(raw.get("no"))
             if no is not None:

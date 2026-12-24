@@ -22,6 +22,15 @@ from .design_check import (
     osis_code,
     osis_cd_ele_sel,
     osis_cd_ele_act,
+    osis_cd_node_sel,
+    osis_cd_span,
+    osis_cd_span_del,
+    osis_cd_eff_width,
+    osis_cd_eff_width_del,
+    osis_cd_eff_width_out,
+    osis_cd_overturn,
+    osis_cd_overturn_pier,
+    osis_cd_overturn_spt,
     osis_cd_dl,
     osis_cd_pc,
     osis_cd_prs_ratio,
@@ -238,6 +247,139 @@ class PostManager:
         if not ok:
             raise RuntimeError(f"后处理选择单元失败: {err}")
 
+    def select_nodes(self, op: Literal["All", "None", "Inve", "S", "A", "U", "R"], *paras: str | int) -> None:
+        """后处理选择节点（OSIS 5.2 起，仅后处理状态可用）
+
+        Args:
+            op: 操作，含义同 select_elements
+            *paras: 节点编号，支持 8to10 等形式；All、None、Inve 时可缺省
+
+        Raises:
+            RuntimeError: 操作失败时抛出异常
+        """
+        ok, err = osis_cd_node_sel(op, *paras)
+        if not ok:
+            raise RuntimeError(f"后处理选择节点失败: {err}")
+
+    def set_beam_span(self, index: int, name: str, mode: Literal[0, 1], num_ele: int, num_length: int, *values: int | str | float) -> None:
+        """定义验算用的梁跨度（OSIS 5.2 起），计算有效翼缘宽度前必须先定义
+
+        Args:
+            index: 梁编号
+            name: 梁名称
+            mode: 0 自动计算跨长，1 指定跨长
+            num_ele: 梁单元数量
+            num_length: 跨长数量，mode=0 时为 0，mode=1 时等于实际跨数
+            *values: 先按路径逐个给出（单元编号, 支承位置），支承位置为 "None" / "I" / "J"；再给各跨长度。
+                单元首尾相连，不能重复，也不能属于其他已定义的梁
+
+        Examples:
+            >>> # 单元 1、2 组成一跨，1 的 I 端和 2 的 J 端有支承
+            >>> post_manager.set_beam_span(1, "主梁", 0, 2, 0, 1, "I", 2, "J")
+
+        Raises:
+            RuntimeError: 操作失败时抛出异常
+        """
+        ok, err = osis_cd_span(index, name, mode, num_ele, num_length, *values)
+        if not ok:
+            raise RuntimeError(f"定义梁跨度失败: {err}")
+
+    def delete_beam_span(self, index: int | Literal["All"]) -> None:
+        """删除指定编号或全部（"All"）梁跨度定义，对应的有效翼缘结果随之失效
+
+        Raises:
+            RuntimeError: 操作失败时抛出异常
+        """
+        ok, err = osis_cd_span_del(index)
+        if not ok:
+            raise RuntimeError(f"删除梁跨度失败: {err}")
+
+    def set_effective_width(self, code: Literal["JTG"] = "JTG", neutral_axis_offset: Literal[0, 1] = 1, scale: float = 1.0) -> None:
+        """对已定义跨度的梁计算有效翼缘宽度（OSIS 5.2 起），先用 set_beam_span 定义跨度
+
+        Args:
+            code: 固定为 JTG，具体规范由 set_code 指定
+            neutral_axis_offset: My 正应力的计算距离是否计入有效截面形心偏移
+            scale: 有效板带宽度的放大系数，正数；结果不超过原始板带宽度
+
+        Raises:
+            RuntimeError: 操作失败时抛出异常
+        """
+        ok, err = osis_cd_eff_width(code, neutral_axis_offset, scale)
+        if not ok:
+            raise RuntimeError(f"计算有效翼缘宽度失败: {err}")
+
+    def delete_effective_width(self) -> None:
+        """取消有效翼缘宽度计算并清除已有系数
+
+        Raises:
+            RuntimeError: 操作失败时抛出异常
+        """
+        ok, err = osis_cd_eff_width_del()
+        if not ok:
+            raise RuntimeError(f"取消有效翼缘宽度失败: {err}")
+
+    def export_effective_width(self, file_name: str | None = None) -> None:
+        """导出有效翼缘分区结果；缺省写到工程目录下 Check/CdEffWidth.txt，相对路径以工程目录为准
+
+        Raises:
+            RuntimeError: 操作失败时抛出异常
+        """
+        ok, err = osis_cd_eff_width_out(file_name)
+        if not ok:
+            raise RuntimeError(f"导出有效翼缘宽度失败: {err}")
+
+    def set_overturn(self, index: int, name: str, k: float = 2.5, line_type: Literal[0] = 0, support_type: Literal[0] = 0) -> None:
+        """定义或替换一联的抗倾覆验算参数（OSIS 5.2 起）
+
+        Args:
+            index: 联编号
+            name: 联名称，不得重名
+            k: 横向抗倾覆稳定系数限值，大于 0
+            line_type: 桥轴线形，目前仅支持 0 = 直线
+            support_type: 支承布置，目前仅支持 0 = 正交
+
+        Raises:
+            RuntimeError: 操作失败时抛出异常
+        """
+        ok, err = osis_cd_overturn(index, name, k, line_type, support_type)
+        if not ok:
+            raise RuntimeError(f"设置抗倾覆参数失败: {err}")
+
+    def set_overturn_pier(self, index: int, pier: int, pier_name: str, al: float | None = None, ar: float | None = None) -> None:
+        """设置或替换联内桥墩的抗倾覆参数（OSIS 5.2 起）
+
+        Args:
+            index: 联编号
+            pier: 墩编号
+            pier_name: 墩名，同一联内不得重名
+            al: 桥墩左侧参数
+            ar: 桥墩右侧参数，与 al 同时给出或同时缺省
+
+        Raises:
+            RuntimeError: 操作失败时抛出异常
+        """
+        ok, err = osis_cd_overturn_pier(index, pier, pier_name, al, ar)
+        if not ok:
+            raise RuntimeError(f"设置抗倾覆桥墩失败: {err}")
+
+    def set_overturn_support(self, index: int, pier: int, support: int, bd: int, node: int) -> None:
+        """设置或替换抗倾覆支座（OSIS 5.2 起），力臂按支座坐标自动计算
+
+        Args:
+            index: 联编号
+            pier: 墩编号
+            support: 支座编号
+            bd: 支座对应的边界编号
+            node: 支座节点编号，须与边界匹配
+
+        Raises:
+            RuntimeError: 操作失败时抛出异常
+        """
+        ok, err = osis_cd_overturn_spt(index, pier, support, bd, node)
+        if not ok:
+            raise RuntimeError(f"设置抗倾覆支座失败: {err}")
+
     def activate_elements(
         self,
         op: Literal["All", "Inve", "S", "A", "U", "R"],
@@ -443,7 +585,8 @@ class PostManager:
             param:
                 * All / all — 全部打开
                 * None / none — 全部关闭
-                * 亦可为 JSON 字符串，例如 '[{"UltM":1,"Shear":1}]'，其中 0 表示关闭、1 表示打开
+                * 亦可为 JSON 字符串，例如 '[{"UltM":1,"Shear":1}]'，其中 0 表示关闭、1 表示打开；
+                  UltM 可取 1 双向抗弯、2 单向抗弯（5.2）
 
         Raises:
             RuntimeError: 设置失败时抛出异常
@@ -460,7 +603,7 @@ class PostManager:
         self,
         item: Literal[
             "UltM", "UltN", "Shear", "CrackS", "CrackL", "CrackWeb", "CrackWidth",
-            "SSNC", "SSPC", "CSNC", "CSNT", "CSNCR",
+            "SSNC", "SSPC", "CSNC", "CSNT", "CSNCR", "AxComp", "AxTen", "AxStab",
         ],
         combine_name: str,
     ) -> None:
@@ -486,7 +629,8 @@ class PostManager:
             RuntimeError: 添加失败时抛出异常
 
         Note:
-            验算项代号仅 JTG 3362-2018 规范下可用，其他规范软件侧报"暂不支持该规范验算"
+            AxComp / AxTen / AxStab 用于 JTG D64-2015（JTGD64），其余代号用于 JTG 3362-2018；
+            规范不匹配时软件侧报"暂不支持该规范验算"
         """
         ok, err = osis_check_add(item, combine_name)
         if not ok:
@@ -510,7 +654,7 @@ class PostManager:
         self,
         item: Literal[
             "UltM", "UltN", "Shear", "CrackS", "CrackL", "CrackWeb", "CrackWidth",
-            "SSNC", "SSPC", "CSNC", "CSNT", "CSNCR",
+            "SSNC", "SSPC", "CSNC", "CSNT", "CSNCR", "AxComp", "AxTen", "AxStab",
         ]
         | Literal["All", "all"]
         | str = "All",

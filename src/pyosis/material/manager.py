@@ -221,7 +221,7 @@ class MaterialManager(BasicManager):
         self,
         no: int | None,
         name: str,
-        code: Literal["JTG3362_2018", "JTGD62_2004", "GB50010_2002", "GB50010_2010", "Unassigned"],
+        code: Literal["JTG3362_2018", "JTGD62_2004", "GB50010_2002", "GB50010_2010", "TB10092_2017", "Unassigned"],
         grade: Literal["C15", "C20", "C25", "C30", "C35", "C40", "C45", "C50", "C55", "C60", "C65", "C70", "C75", "C80"] | str = "",
         crep_shrk: int | str = "",
         dmp: float = 0.05,
@@ -237,6 +237,7 @@ class MaterialManager(BasicManager):
                 - JTGD62_2004
                 - GB50010_2002
                 - GB50010_2010
+                - TB10092_2017（5.2，铁路，仅 C25～C60；只用于材料定义和弹性分析，无设计强度）
                 - Unassigned（无规范）
             grade: 材料等级牌号，可选值：
                 C15, C20, C25, C30, C35, C40, C45, C50, C55, C60, C65, C70, C75, C80；
@@ -313,7 +314,7 @@ class MaterialManager(BasicManager):
         self,
         no: int | None,
         name: str,
-        code: Literal["JTG3362_2018", "JTGD62_2004", "Unassigned"],
+        code: Literal["JTG3362_2018", "JTGD62_2004", "TB10092_2017", "Unassigned"],
         grade: str = "",
         dmp: float = 0.0,
 
@@ -326,11 +327,14 @@ class MaterialManager(BasicManager):
             code: 材料标准代码，可选值：
                 - JTG3362_2018
                 - JTGD62_2004
+                - TB10092_2017（5.2，铁路）
                 - Unassigned（无规范）
             grade: 材料等级牌号，根据材料标准可选：
                 - JTG3362_2018: Strand1720, Strand1860, Strand1960, Wire1470, Wire1570,
                   Wire1770, Wire1860, Rebar785, Rebar930, Rebar1080
                 - JTGD62_2004: Strand1860, Wire1670, Wire1770, Rebar785, Rebar930
+                - TB10092_2017: PSB830, PSB980, Strand1470, Strand1570, Strand1670, Strand1720, Strand1770,
+                      Strand1820, Strand1860, Strand1960, Wire1470, Wire1570, Wire1670, Wire1770, Wire1860
                 - 选择 Unassigned（无规范）时缺省
             dmp: 材料阻尼比
 
@@ -354,7 +358,7 @@ class MaterialManager(BasicManager):
         self,
         no: int | None,
         name: str,
-        code: Literal["JTG3362_2018", "JTGD62_2004", "Unassigned"],
+        code: Literal["JTG3362_2018", "JTGD62_2004", "TB10092_2017", "Unassigned"],
         grade: Literal["HPB300", "HRB400", "HRBF400", "RRB400", "HRB500"]
                 | Literal["R235", "HRB335", "HRB400", "KL400"] | str = "",
         dmp: float = 0.0,
@@ -367,10 +371,12 @@ class MaterialManager(BasicManager):
             code: 材料标准代码，可选值：
                 - JTG3362_2018
                 - JTGD62_2004
+                - TB10092_2017（5.2，铁路）
                 - Unassigned（无规范）
             grade: 材料等级牌号，根据材料类型可选（不按照规定填写可能会有错误）：
                 - JTG3362_2018: HPB300, HRB400, HRBF400, RRB400, HRB500
                 - JTGD62_2004: R235, HRB335, HRB400, KL400
+                - TB10092_2017: HPB300, HRB400, HRB500
                 - 选择 Unassigned（无规范）时缺省
             dmp: 材料阻尼比
 

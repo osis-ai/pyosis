@@ -20,6 +20,11 @@ def osis_serve_force(mode: Literal[0, 1, 2, 3]):
     """运营阶段采用成桥初始内力：0 关闭、1 梁和桁架、2 仅梁、3 仅桁架。"""
 
 
+@REGISTRY.register("CForceMode")
+def osis_cable_force_mode(mode: Literal["Add", "Replace"] = "Add"):
+    """体外索力（CFORCE 的 Ex 类型）控制方式：Add 增加索力、Replace 调整到输入值。"""
+
+
 @REGISTRY.register("Midas")
 def osis_midas(enabled: bool | int):
     """设置 MIDAS 兼容计算，影响刚臂、梁截面及钢束荷载。"""

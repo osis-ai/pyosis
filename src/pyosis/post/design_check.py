@@ -52,6 +52,66 @@ def osis_cd_ele_sel(
     pass
 
 
+@REGISTRY.register('CdNodeSel')
+def osis_cd_node_sel(eOP: Literal["All", "None", "Inve", "S", "A", "U", "R"], *paras: str | int):
+    """后处理选择节点（OSIS 5.2 起，仅后处理状态可用），操作含义同 osis_cd_ele_sel。"""
+
+
+@REGISTRY.register('CdSpan')
+def osis_cd_span(nIndex: int, strName: str, nMode: Literal[0, 1], nNumEle: int, nNumLength: int, *values: int | str | float):
+    """定义验算用的梁跨度（OSIS 5.2 起）。
+
+    命令流：CdSpan, Index, Name, Mode, NumEle, NumLength, Ele1, Support1, ..., Length1, ...
+
+    Args:
+        nIndex (int): 梁编号
+        strName (str): 梁名称
+        nMode (int): 0 自动计算跨长，1 指定跨长
+        nNumEle (int): 梁单元数量
+        nNumLength (int): 跨长数量，自动计算时为 0
+        *values: 先是各单元的（编号, 支承位置 "None"/"I"/"J"），再是各跨长度
+
+    Returns:
+        tuple (bool, str): 是否成功，失败原因
+    """
+    pass
+
+
+@REGISTRY.register('CdSpanDel')
+def osis_cd_span_del(index: int | str):
+    """删除梁跨度定义（OSIS 5.2 起），"All" 删除全部。"""
+
+
+@REGISTRY.register('CdEffWidth')
+def osis_cd_eff_width(eCode: Literal["JTG"] = "JTG", nNeutralAxisOffset: Literal[0, 1] = 1, dScale: float = 1.0):
+    """对 CdSpan 定义的梁计算有效翼缘宽度（OSIS 5.2 起）。"""
+
+
+@REGISTRY.register('CdEffWidthDel')
+def osis_cd_eff_width_del():
+    """取消有效翼缘宽度计算并清除已有系数（OSIS 5.2 起）。"""
+
+
+@REGISTRY.register('CdEffWidthOut')
+def osis_cd_eff_width_out(strFileName: str | None = None):
+    """导出有效翼缘分区结果（OSIS 5.2 起），缺省写到工程目录下 Check/CdEffWidth.txt。"""
+
+
+@REGISTRY.register('CdOverturn')
+def osis_cd_overturn(nIndex: int, strName: str, dK: float = 2.5, nLineType: Literal[0] = 0, nSupportType: Literal[0] = 0):
+    """定义或替换一联的抗倾覆验算参数（OSIS 5.2 起），目前仅支持直线、正交。"""
+
+
+@REGISTRY.register('CdOverturnPier')
+def osis_cd_overturn_pier(nIndex: int, nPier: int, strPierName: str, al: float = None, ar: float = None):
+    """设置或替换联内桥墩的抗倾覆参数（OSIS 5.2 起），al、ar 须同时给出或同时缺省。"""
+
+
+@REGISTRY.register('CdOverturnSpt')
+def osis_cd_overturn_spt(nIndex: int, nPier: int, nSupport: int, nBd: int, nNode: int):
+    """设置或替换抗倾覆支座（OSIS 5.2 起），力臂按支座坐标自动计算。"""
+
+
 @REGISTRY.register('CdEleAct')
 def osis_cd_ele_act(
     eOP: Literal["All", "Inve", "S", "A", "U", "R"],
@@ -284,7 +344,7 @@ def osis_cd_check(strPara: Literal["All", "None"] | str):
         eRowType (str): 固定为 CdCheck
         strPara (str): All / all — 全部打开；None / none — 全部关闭；
             亦可为 JSON 字符串，例如 '[{"UltM":1,"Shear":1}]'，其中 0 表示关闭该项、1 表示打开。
-            键名取验算项代号，取值与含义同 osis_check_add。
+            键名取验算项代号，取值与含义同 osis_check_add。UltM 可取 1 双向抗弯、2 单向抗弯（5.2）。
             因命令组装对 dict 仅输出取值，字典形式请使用 json.dumps 等转为字符串后传入。
 
     Returns:
@@ -299,7 +359,7 @@ def osis_cd_check(strPara: Literal["All", "None"] | str):
 def osis_check_add(
     eItem: Literal[
         "UltM", "UltN", "Shear", "CrackS", "CrackL", "CrackWeb", "CrackWidth",
-        "SSNC", "SSPC", "CSNC", "CSNT", "CSNCR",
+        "SSNC", "SSPC", "CSNC", "CSNT", "CSNCR", "AxComp", "AxTen", "AxStab",
     ],
     strCombineName: str,
 ):
@@ -319,6 +379,7 @@ def osis_check_add(
             * CSNC — PC 施工阶段正截面压应力验算
             * CSNT — PC 施工阶段正截面拉应力验算
             * CSNCR — RC 施工阶段正截面压应力验算
+            * AxComp / AxTen / AxStab — JTG D64-2015 轴心受压 / 受拉 / 受压稳定验算（5.2）
         strCombineName (str): 荷载组合名称（可为工况或包络）
 
     Returns:
@@ -327,7 +388,8 @@ def osis_check_add(
             - str: 失败原因（如果操作失败）
 
     Note:
-        验算项代号仅 JTG 3362-2018 规范下可用，其他规范软件侧报"暂不支持该规范验算"
+        AxComp / AxTen / AxStab 用于 JTG D64-2015（JTGD64），其余代号用于 JTG 3362-2018；
+        规范不匹配时软件侧报"暂不支持该规范验算"
     """
     pass
 
@@ -353,7 +415,7 @@ def osis_check_del(
     strItem: (
         Literal[
             "UltM", "UltN", "Shear", "CrackS", "CrackL", "CrackWeb", "CrackWidth",
-            "SSNC", "SSPC", "CSNC", "CSNT", "CSNCR",
+            "SSNC", "SSPC", "CSNC", "CSNT", "CSNCR", "AxComp", "AxTen", "AxStab",
         ]
         | Literal["All", "all"]
         | str

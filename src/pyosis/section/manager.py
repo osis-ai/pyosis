@@ -291,7 +291,7 @@ class Section:
             offset_value_y: float = 0.0,
             offset_type_z: SectionOffsetZ | Literal["Top", "Center", "Bottom"] = SectionOffsetZ.Center,
             offset_value_z: float = 0.0,
-            offset_reference: str | None = None,
+            offset_reference: Literal["Centroid", "Geometric"] | None = None,
     ) -> None:
         '''设置截面偏移。
 
@@ -306,7 +306,8 @@ class Section:
                 * Center: 居中对齐
                 * Bottom: 底部对齐
             offset_value_z (float): Z方向偏移值（单位：m）
-            offset_reference: 5.2 导出的偏移参考标记（如 Centroid），省略兼容旧版
+            offset_reference: 中心类型（5.2），决定 Middle / Center 对齐到质心 "Centroid"
+                还是几何中心 "Geometric"；省略时不发送，保留原值
 
         Note:
             SectionOffsetY.Manual / SectionOffsetZ.Manual 自 4.9.5 起已被系统淘汰，

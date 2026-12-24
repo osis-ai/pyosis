@@ -24,6 +24,8 @@ from .define import (
     osis_stage_element,
     osis_stage_boundary,
     osis_stage_loadcase,
+    osis_stage_steps,
+    osis_stage_creep_coef,
     osis_stage_analysis,
 )
 
@@ -80,6 +82,7 @@ class StageLoadCase:
     activated: bool                    # 是否激活
     ref_lc_name: str | None = None     # 上一阶段的参考工况 preRefLcName
     time: float | None = None
+    time_point: str | None = None      # 生效时点 "FIRST" / "STEP" / "LAST"（5.2），STEP 时看 time
 
     @classmethod
     def _from_dict(cls, d: dict) -> "StageLoadCase":
@@ -88,6 +91,7 @@ class StageLoadCase:
             activated=bool(d.get("isActivated")),
             ref_lc_name=d.get("preRefLcName"),
             time=d.get("time"),
+            time_point=d.get("timePoint"),
         )
 
 
@@ -185,6 +189,7 @@ class Stage:
     load_cases: list[StageLoadCase] = field(default_factory=list)
     analysis_cases: list[StageAnalysisCase] = field(default_factory=list)
     effect_cases: StageEffectCases | None = None
+    substep_days: list[float] = field(default_factory=list)   # 子步骤累计天数（5.2）
 
     @classmethod
     def _from_dict(cls, d: dict) -> Stage:
@@ -215,6 +220,7 @@ class Stage:
                 if isinstance(d.get("effectCases"), dict)
                 else None
             ),
+            substep_days=d.get("substepDays") or [],
         )
 
     @staticmethod
@@ -247,15 +253,25 @@ class Stage:
                 * 1 = 激活
                 * 0 = 钝化
             group_name (str): 待操作的单元组名称
-            birth (int): 龄期。eOP = 0 时需要设置为 None
-            part (int): 组合结构的分部，可缺省（None）
+            birth (float): 龄期（天），可为 0 或小数。添加激活记录时必填；钝化时缺省为 0；
+                op = 0 时需要设置为 None
+            part (int): 组合结构的分部，添加记录时缺省为 0；op = 0 时需要设置为 None
                 * 0 = 全部激活
                 * 1 = 仅钢材部分
                 * 2 = 仅混凝土部分
 
         Raises:
+            ValueError: 激活单元组时未给出龄期
             RuntimeError: 操作失败时抛出异常
         """
+        if op == 1:
+            # 5.2 起添加激活、钝化记录都要写全龄期和分部
+            if birth is None:
+                if type == 1:
+                    raise ValueError(f"阶段 {self.no} 激活单元组 {group_name} 必须给出龄期 birth")
+                birth = 0
+            if part is None:
+                part = 0
         ok, err = osis_stage_element(self.no, op, type, group_name, birth, part)
         if not ok:
             raise RuntimeError(f"阶段 {self.no} 定义单元组 {group_name} 失败: {err}")
@@ -290,29 +306,70 @@ class Stage:
         if not ok:
             raise RuntimeError(f"阶段 {self.no} 定义边界组 {group_name} 失败: {err}")
 
+    def define_steps(self, *days: float | str) -> None:
+        """设置本阶段的全部子步骤（OSIS 5.2 起），整表替换
+
+        Args:
+            *days: 从本阶段开始累计的天数，严格递增、大于 0 且小于阶段持续时间，
+                不含阶段开始和结束；只传 "CLEAR" 时清空
+
+        Raises:
+            RuntimeError: 操作失败时抛出异常
+
+        Examples:
+            >>> stage.define_steps(1, 3, 7)
+            >>> stage.define_loadcase(1, 1, "", "工况A", 7)   # 第 7 天激活
+            >>> stage.define_steps("CLEAR")
+        """
+        ok, err = osis_stage_steps(self.no, *days)
+        if not ok:
+            raise RuntimeError(f"阶段 {self.no} 设置子步骤失败: {err}")
+
+    def define_creep_coef(self, element: int, value: float | Literal["REMOVE"]) -> None:
+        """设置一个单元在本阶段内的徐变系数增量（OSIS 5.2 起）
+
+        这是本阶段的增量，不是随龄期发展的累计系数。
+
+        Args:
+            element: 单元编号
+            value: 非负数；0 保存一条显式零记录，"REMOVE" 删除记录
+
+        Raises:
+            RuntimeError: 操作失败时抛出异常
+        """
+        ok, err = osis_stage_creep_coef(self.no, element, value)
+        if not ok:
+            raise RuntimeError(f"阶段 {self.no} 设置单元 {element} 徐变系数失败: {err}")
+
     def define_loadcase(
         self,
-        op: Literal[1, 0],
+        op: Literal[1, 0, "EDIT"],
         type: Literal[1, 0],
         ref_lc_name: str, 
-        lc_name: str
+        lc_name: str,
+        time: float | Literal["FIRST", "LAST"] | None = None,
     ) -> None:
         """激活/钝化荷载工况
 
         Args:
             op (int): 操作
                 * 1 = 添加
-                * 0 = 移除
+                * 0 = 移除记录（不表示卸载）
+                * "EDIT" = 原位修改已有记录的状态和时点（5.2），ref_lc_name 留空
            type (int):
                 * 1 = 激活
                 * 0 = 钝化
             ref_lc_name (str): 参考当前施工阶段内的工况名称
             lc_name (str): 待操作的荷载工况名称
-            
+            time: 生效时点（5.2），缺省不下发，即阶段开始
+                * "FIRST" = 阶段开始
+                * 天数 = define_steps 已定义的累计天数
+                * "LAST" = 阶段结束
+
         Raises:
             RuntimeError: 操作失败时抛出异常
         """
-        ok, err = osis_stage_loadcase(self.no, op, type, ref_lc_name, lc_name)
+        ok, err = osis_stage_loadcase(self.no, op, type, ref_lc_name, lc_name, time)
         if not ok:
             raise RuntimeError(f"阶段 {self.no} 激活荷载工况 {lc_name} 失败: {err}")
 

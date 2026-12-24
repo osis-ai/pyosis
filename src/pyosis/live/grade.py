@@ -175,6 +175,44 @@ def osis_livegrade_custom_ohwrq(strName: str, eCode: Literal["CUSTOM"] = "CUSTOM
     """
     pass
 
+@REGISTRY.register("LiveGrade")
+def osis_livegrade_airport(strName: str, eCode: Literal["MHT5063_2023"] = "MHT5063_2023",
+                           eLiveLoadType: Literal["FIRE_TRUCK", "TRACTOR", "TANKER", "AIRCRAFT_I", "AIRCRAFT_II",
+                                                  "AIRCRAFT_III", "AIRCRAFT_IV", "AIRCRAFT_V", "AIRCRAFT_VI"] = "FIRE_TRUCK"):
+    """定义或修改机场荷载（OSIS 5.2 起，MH/T 5063-2023）。
+
+    命令流：LiveGrade, Name, MHT5063_2023, LiveLoadType
+
+    Args:
+        strName (str): 活载名称
+        eCode (str): 规范类型，固定为 MHT5063_2023
+        eLiveLoadType (str): FIRE_TRUCK 消防车、TRACTOR 牵引车、TANKER 油罐车、
+            AIRCRAFT_I～AIRCRAFT_VI 飞机荷载模型
+
+    Returns:
+        tuple (bool, str): 是否成功，失败原因
+    """
+    pass
+
+@REGISTRY.register("LiveGrade")
+def osis_livegrade_custom_axles(strName: str, eCode: Literal["CUSTOM"] = "CUSTOM",
+                                eLiveLoadType: Literal["X"] = "X", nMaxWheels: int = 2, *axles: float):
+    """定义或修改自定义任意活载（OSIS 5.2 起），逐轴输入轮载和横向位置。
+
+    命令流：LiveGrade, Name, CUSTOM, X, m, k1, P1, b1, ..., d1, k2, P1, b1, ..., d2, ..., kn, ..., 0
+
+    Args:
+        strName (str): 活载名称
+        eCode (str): 规范类型，固定为 CUSTOM
+        eLiveLoadType (str): 活载类型，固定为 X
+        nMaxWheels (int): 单条轴线最大轮数 m，1～10
+        *axles (float): 各轴平铺字段：轮数 k，k 组（轮载 P, 横向位置 b），到下一轴的间距 d；最后一轴 d 为 0
+
+    Returns:
+        tuple (bool, str): 是否成功，失败原因
+    """
+    pass
+
 @REGISTRY.register("LiveGradeDel")
 def osis_livegrade_del(strName: str):
     '''

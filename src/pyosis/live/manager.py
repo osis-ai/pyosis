@@ -32,6 +32,8 @@ from .grade import (
     osis_livegrade_custom_nhwcd,
     osis_livegrade_custom_nhwrq,
     osis_livegrade_custom_ohwrq,
+    osis_livegrade_airport,
+    osis_livegrade_custom_axles,
 )
 from .analysis import (
     osis_live_analysis,
@@ -354,6 +356,7 @@ class LiveCase:
                 "CABLE_STAYED_AUX": 2,
                 "SUSPENSION": 5,
                 "CUSTOM": 1,
+                "DIRECTMU": 1,
             }
             grade_name, scalar, mu_flag = args[0], float(args[1]), int(args[2])
             if mu_flag == 1:
@@ -386,7 +389,7 @@ class LiveCase:
         grade_name: str,
         scalar: int | float = 1,
         calc_mu: bool = 1,
-        bridge_type: Literal["SIMPLE", "CONTINUOUS", "ARCH", "CABLE_STAYED", "CABLE_STAYED_AUX", "SUSPENSION", "CUSTOM", "BRIDGE_TYPE_CUSTOM"] = "CUSTOM",
+        bridge_type: Literal["SIMPLE", "CONTINUOUS", "ARCH", "CABLE_STAYED", "CABLE_STAYED_AUX", "SUSPENSION", "CUSTOM", "BRIDGE_TYPE_CUSTOM", "DIRECTMU"] = "CUSTOM",
         mu_params: list[float] | None = None,
         lane_names: list[str] | None = None,
     ) -> LiveCase:
@@ -405,6 +408,7 @@ class LiveCase:
                 - CABLE_STAYED_AUX: 斜拉桥（有辅助墩）
                 - SUSPENSION: 悬索桥
                 - CUSTOM: 自定义，直接输入基频（文档写作 BRIDGE_TYPE_CUSTOM，亦可传）
+                - DIRECTMU: 直接输入冲击系数 μ（5.2）
                 旧拼写 CABLE_STAYED_AUS 入口自动归一化
             mu_params: 冲击系数计算参数列表（根据桥型不同参数不同）
                 * SIMPLE	            = 桥长、弹模、惯性矩、质量
@@ -414,6 +418,7 @@ class LiveCase:
                 * CABLE_STAYED_AUX	    = 计算常数、主跨跨径
                 * SUSPENSION	        = 主跨跨径、弹模、惯性矩、主缆水平拉力、质量
                 * CUSTOM	            = 用户直接输入基频
+                * DIRECTMU	            = 冲击系数 μ
             lane_names: 车道名称列表
 
         Returns:
@@ -444,7 +449,7 @@ class LiveCase:
         grade_name: str,
         scalar: float = 1.0,
         calc_mu: bool = 1,
-        bridge_type: Literal["SIMPLE", "CONTINUOUS", "ARCH", "CABLE_STAYED", "CABLE_STAYED_AUX", "SUSPENSION", "CUSTOM", "BRIDGE_TYPE_CUSTOM"] = "SIMPLE",
+        bridge_type: Literal["SIMPLE", "CONTINUOUS", "ARCH", "CABLE_STAYED", "CABLE_STAYED_AUX", "SUSPENSION", "CUSTOM", "BRIDGE_TYPE_CUSTOM", "DIRECTMU"] = "SIMPLE",
         mu_params: list[float] | None = None,
         lane_names: list[str] | None = None,
     ) -> LiveCase:
@@ -467,6 +472,7 @@ class LiveCase:
                 * CABLE_STAYED_AUX	    = 计算常数、主跨跨径
                 * SUSPENSION	        = 主跨跨径、弹模、惯性矩、主缆水平拉力、质量
                 * CUSTOM	            = 用户直接输入基频
+                * DIRECTMU	            = 冲击系数 μ
             lane_names: 车道名称列表
 
         Returns:
@@ -620,6 +626,8 @@ class LiveGradeManager(BasicManager):
             * "NHWCD"       → create_custom_nhwcd
             * "NHWRQ"       → create_custom_nhwrq
             * "OHWRQ"       → create_custom_ohwrq
+            * "X"           → create_custom_axles
+            * "FIRE_TRUCK" / "TRACTOR" / "TANKER" / "AIRCRAFT_I"～"AIRCRAFT_VI" → create_airport
         """
         type_key = type.upper()
 
@@ -663,6 +671,12 @@ class LiveGradeManager(BasicManager):
             "FATIGUE_III": self.create_fatigue,
             "VG": self.create_custom,
             "V": self.create_custom_vehicle,
+            "X": self.create_custom_axles,
+            **dict.fromkeys(
+                ("FIRE_TRUCK", "TRACTOR", "TANKER", "AIRCRAFT_I", "AIRCRAFT_II",
+                 "AIRCRAFT_III", "AIRCRAFT_IV", "AIRCRAFT_V", "AIRCRAFT_VI"),
+                self.create_airport,
+            ),
         }
         if type_key not in _creator:
             raise ValueError(
@@ -779,6 +793,65 @@ class LiveGradeManager(BasicManager):
         ok, err = osis_livegrade_fatigue(name, code, live_load_type, para)
         if not ok:
             raise RuntimeError(f"创建疲劳荷载等级 {name} 失败: {err}")
+        return self.get(name)
+
+    def create_airport(
+        self,
+        name: str,
+        code: Literal["MHT5063_2023"] = "MHT5063_2023",
+        live_load_type: Literal["FIRE_TRUCK", "TRACTOR", "TANKER", "AIRCRAFT_I", "AIRCRAFT_II",
+                                "AIRCRAFT_III", "AIRCRAFT_IV", "AIRCRAFT_V", "AIRCRAFT_VI"] = "FIRE_TRUCK",
+    ) -> LiveGrade:
+        """创建机场地面车辆或飞机荷载等级（OSIS 5.2 起，MH/T 5063-2023）
+
+        Args:
+            name: 活载等级名称
+            code: 规范类型，固定为 MHT5063_2023
+            live_load_type: FIRE_TRUCK 消防车、TRACTOR 牵引车、TANKER 油罐车、
+                AIRCRAFT_I～AIRCRAFT_VI 飞机荷载模型
+
+        Returns:
+            创建的 LiveGrade 对象
+
+        Raises:
+            RuntimeError: 创建失败时抛出异常
+        """
+        ok, err = osis_livegrade_airport(name, code, live_load_type)
+        if not ok:
+            raise RuntimeError(f"创建机场荷载等级 {name} 失败: {err}")
+        return self.get(name)
+
+    def create_custom_axles(
+        self,
+        name: str,
+        code: Literal["CUSTOM"] = "CUSTOM",
+        live_load_type: Literal["X"] = "X",
+        max_wheels: int = 2,
+        *axles: float,
+    ) -> LiveGrade:
+        """创建自定义任意活载等级（OSIS 5.2 起），逐轴输入轮载和横向位置
+
+        Args:
+            name: 活载等级名称
+            code: 规范类型，固定为 CUSTOM
+            live_load_type: 活载类型，固定为 X
+            max_wheels: 单条轴线最大轮数，1～10
+            *axles: 各轴依次平铺：轮数 k，k 组（轮载, 相对车道中心线的横向位置），到下一轴的间距；
+                最后一轴的间距为 0，轴数 1～50
+
+        Returns:
+            创建的 LiveGrade 对象
+
+        Raises:
+            RuntimeError: 创建失败时抛出异常
+
+        Examples:
+            >>> # 前轴两轮各 10，后轴单轮 20，轴距 3
+            >>> grade.create_custom_axles("任意", "CUSTOM", "X", 2, 2, 10, -0.9, 10, 0.9, 3, 1, 20, 0, 0)
+        """
+        ok, err = osis_livegrade_custom_axles(name, code, live_load_type, max_wheels, *axles)
+        if not ok:
+            raise RuntimeError(f"创建自定义任意活载等级 {name} 失败: {err}")
         return self.get(name)
 
     def create_custom(self,

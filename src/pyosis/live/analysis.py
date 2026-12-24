@@ -68,7 +68,7 @@ def osis_live_analysis_factor(strName: str, *factors: float):
 
 @REGISTRY.register("LiveAnalInc")
 def osis_live_analysis_inc(strName: str, eOP: Literal["a", "m"], strLiveSubName: str, strLiveGradeName: str, dFactor: float, bMuFlag: bool,
-                           eBridgeType: Literal['SIMPLE', "CONTINUOUS", "ARCH", "CABLE_STAYED", "CABLE_STAYED_AUX", "SUSPENSION", "CUSTOM", "BRIDGE_TYPE_CUSTOM"], param: list[float], lane: list[str]):
+                           eBridgeType: Literal['SIMPLE', "CONTINUOUS", "ARCH", "CABLE_STAYED", "CABLE_STAYED_AUX", "SUSPENSION", "CUSTOM", "BRIDGE_TYPE_CUSTOM", "DIRECTMU"], param: list[float], lane: list[str]):
     # Name, OP, LiveSub, LiveGrade, factor, muFlag,  bridgeType, para_i..., LaneLoad_i, LaneLoad_j, ... 
     '''
     定义活载工况，加入或修改子工况
@@ -92,6 +92,7 @@ def osis_live_analysis_inc(strName: str, eOP: Literal["a", "m"], strLiveSubName:
             * CABLE_STAYED_AUX      = 斜拉桥（有辅助墩）
             * SUSPENSION            = 悬索桥
             * CUSTOM                = 自定义，用户直接输入基频（文档写作 BRIDGE_TYPE_CUSTOM）
+            * DIRECTMU              = 直接输入冲击系数（5.2）
         param (list): 计算冲击系数的参数或冲击系数 bMuFlag=0 设置为None
             * SIMPLE	            = 桥长、弹模、惯性矩、质量
             * CONTINUOUS	        = 基频计算常数a、基频计算常数b、桥长、弹模、惯性矩、质量
@@ -100,6 +101,7 @@ def osis_live_analysis_inc(strName: str, eOP: Literal["a", "m"], strLiveSubName:
             * CABLE_STAYED_AUX	    = 计算常数、主跨跨径
             * SUSPENSION	        = 主跨跨径、弹模、惯性矩、主缆水平拉力、质量
             * CUSTOM	            = 用户直接输入基频
+            * DIRECTMU	            = 冲击系数 μ
 
         lane (list): 车道线名
 

@@ -21,6 +21,7 @@ from .coordinate import (
 )
 from .creep_shrink import (
     osis_creep_shrink,
+    osis_creep_shrink_user,
     osis_creep_shrink_del,
     osis_creep_shrink_mod,
 )
@@ -42,7 +43,7 @@ from ..core.client import osis_client
 from ..core import get_references, raise_if_occupied
 from ..core.basic_manager import BasicManager
 from ..core.enums import PropertyType
-from ..core.dispatch import call as dispatch_call
+from ..core.dispatch import WithType, call as dispatch_call
 
 @dataclass(frozen=False)
 class Point3D:
@@ -293,7 +294,7 @@ class CreepShrink:
     avg_humidity: float
     birth_by_shrinking: int   # 收缩起始龄期(天)，接口字段 birthByShrinking
     birth_time: int           # 只读遗留字段，当前命令流已不再写入
-    code: str                 # 规范，仅 JTG3362_2018
+    code: str                 # JTG3362_2018 / JTGD62_2004 / USER（用户曲线）
     component_approximate_size: float  # 构件大致尺寸(m)
     fcuk: float               # 28天龄期混凝土强度，工程当前压力单位
     fly_ash_ratio: float      # 粉煤灰添加量(%)
@@ -303,6 +304,10 @@ class CreepShrink:
     related_material: list[int]
     shrink_birth: int         # 同 birth_by_shrinking 的旧名，读到的是同一个值
     type_coeff: float
+    #: USER 徐变曲线 [{loadingAgeDays, points: [{elapsedDays, phi}]}]
+    user_creep_curves: list[dict] = field(default_factory=list)
+    #: USER 收缩曲线 [{concreteAgeDays, shorteningStrain}]
+    user_shrink_curve: list[dict] = field(default_factory=list)
     @classmethod
     def _from_dict(cls, d: dict) -> CreepShrink:
         """从接口 dict 构造 CreepShrink 对象（内部使用）
@@ -327,6 +332,8 @@ class CreepShrink:
             related_material=list(d.get("relatedMaterial") or []),
             shrink_birth=birth,
             type_coeff = d.get("typeCoeff"),
+            user_creep_curves=d.get("userCreepCurves") or [],
+            user_shrink_curve=d.get("userShrinkCurve") or [],
         )
 
 class CreepShrinkManager(BasicManager):
@@ -382,7 +389,63 @@ class CreepShrinkManager(BasicManager):
             return creep_shrinks[0]
         return creep_shrinks
 
+    #: 规范 → 创建方法
+    CREATORS = {"USER": "create_user", "*": WithType("create_code")}
+
     def create(
+        self,
+        no: int = 1,
+        name: str = "收缩徐变1",
+        code: str = "JTG3362_2018",
+        *args: Any,
+        **kwargs: Any,
+    ) -> CreepShrink:
+        '''创建或修改收缩徐变特性（内部按 code 转发到 create_code / create_user）
+
+        Args:
+            no (int): 收缩徐变特性编号
+            name (str): 特性名称
+            code (str): JTG3362_2018 / JTGD62_2004 按规范计算，USER 为用户曲线（5.2）
+            *args: code 之后的命令流字段
+            **kwargs: 按关键字传给对应方法的参数，规范形式为 fcuk、avg_humidity、
+                component_approximate_size、type_coeff、birth_by_shrinking、fly_ash_ratio
+
+        Returns:
+            创建的 CreepShrink 对象
+
+        Raises:
+            RuntimeError: 创建失败时抛出
+        '''
+        return dispatch_call(self, self.CREATORS, code, *args, ctx=(no, name), field="code", **kwargs)
+
+    def create_user(self, no: int, name: str, *values: float) -> CreepShrink:
+        '''创建或修改用户曲线形式的收缩徐变特性（OSIS 5.2 起）
+
+        Args:
+            no (int): 收缩徐变特性编号
+            name (str): 特性名称
+            *values: 按命令流顺序平铺：
+                徐变曲线条数, [加载龄期, 点数, (加载历时, 累计徐变系数)...]...,
+                收缩点数, (混凝土龄期, 累计缩短应变)...
+                时间单位为天且严格递增，每条曲线至少两个点；缩短应变取正值，不用微应变。
+                只定义其中一种时另一种的数量填 0，两者不能同时为 0
+
+        Returns:
+            创建的 CreepShrink 对象
+
+        Raises:
+            RuntimeError: 创建失败时抛出
+
+        Examples:
+            >>> # 只定义收缩：0 条徐变曲线，4 个收缩点
+            >>> creep_shrink.create_user(1, "干缩", 0, 4, 0, 0, 10, 1e-4, 30, 1.5e-4, 60, 1.8e-4)
+        '''
+        ok, err = osis_creep_shrink_user(no, name, "USER", *values)
+        if not ok:
+            raise RuntimeError(f"创建收缩徐变特性 {no} 失败: {err}")
+        return self.get(no)
+
+    def create_code(
         self,
         no: int = 1,
         name: str = "收缩徐变1",
@@ -394,7 +457,7 @@ class CreepShrinkManager(BasicManager):
         birth_by_shrinking: int = 3,
         fly_ash_ratio: float = 0.0,
     ) -> CreepShrink:
-        '''创建或修改收缩徐变特性
+        '''创建或修改规范形式的收缩徐变特性
 
         形参顺序与命令流字段顺序一致：
         CrpShrk, Index, Name, Code, Fcuk, AVG.Humidity,
@@ -403,7 +466,7 @@ class CreepShrinkManager(BasicManager):
         Args:
             no (int): 收缩徐变特性编号
             name (str): 特性名称
-            code (str): 规范，目前只支持 JTG3362_2018
+            code (str): 规范，JTG3362_2018 或 JTGD62_2004（5.2，fly_ash_ratio 须为 0）
             fcuk (float): 28天龄期的混凝土强度，按工程当前压力单位填写，
                 默认单位 Pa 下 5.0e7 即 50MPa，合法区间 1MPa~200MPa
             avg_humidity (float): 周围环境的相对湿度（百分比），40~99

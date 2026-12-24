@@ -24,6 +24,7 @@ from .control import (
     osis_midas,
     osis_struct_type,
     osis_stage_control,
+    osis_cable_force_mode,
     osis_unit,
     osis_acel,
     osis_calc_tendon,
@@ -84,6 +85,16 @@ class ControlManager:
         ok, err = osis_serve_force(mode)
         if not ok:
             raise RuntimeError(f"ServeForce 设置失败: {err}")
+
+    def set_cable_force_mode(self, mode: Literal["Add", "Replace"] = "Add") -> None:
+        """设置施工阶段激活体外索力（CFORCE 的 Ex 类型）时的控制方式，全模型有效，不影响 In 类型。
+
+        Add 按输入值增加索力（默认）；Replace 把本次张拉后的累计轴力调整到输入值，
+        计入自重和此前各工况的轴力。同一次张拉的多根索应放在同一个工况里。
+        """
+        ok, err = osis_cable_force_mode(mode)
+        if not ok:
+            raise RuntimeError(f"CForceMode 设置失败: {err}")
 
     def set_midas(self, enabled: bool | int) -> None:
         """设置 MIDAS 兼容计算，影响刚臂、梁截面及钢束荷载。"""
