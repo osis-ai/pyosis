@@ -49,6 +49,8 @@ class ModelSnapshot:
     stages: dict[int, dict[str, Any]] = field(default_factory=dict)
     #: 车道横向折减系数组（LiveAnalFactor）
     trans_reduction: list[list[float]] = field(default_factory=list)
+    #: 各活载子工况的最多加载车道数（LiveAnalOpt）
+    live_max_lanes: list[int] = field(default_factory=list)
     #: 单元号 → 构件理论厚度（AsgnCompThk）
     component_thickness: dict[int, float] = field(default_factory=dict)
 
@@ -72,6 +74,7 @@ class ModelSnapshot:
             "pst": self.pst,
             "stages": self.stages,
             "trans_reduction": self.trans_reduction,
+            "live_max_lanes": self.live_max_lanes,
             "component_thickness": self.component_thickness,
         }
 

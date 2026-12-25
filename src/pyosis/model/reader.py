@@ -139,6 +139,67 @@ def _parse_section(raw: dict[str, Any]) -> dict[str, Any] | None:
     return out
 
 
+def _crossings(ring: list[tuple[float, float]], z: float) -> list[float]:
+    """水平线与轮廓的交点 y，升序。"""
+    return sorted(
+        y1 + (z - z1) * (y2 - y1) / (z2 - z1)
+        for (y1, z1), (y2, z2) in zip(ring, ring[1:] + ring[:1])
+        if (z1 > z) != (z2 > z)
+    )
+
+
+def _box_from_contour(matrix: Any) -> dict[str, Any]:
+    """CUSTOM 轮廓（每行 环号, y, z；第 1 环是外轮廓）→ 箱梁各板件尺寸；不是带悬臂的箱形返回空。
+
+    shortcut: 只认“一个外轮廓 + 若干箱室”，无孔或顶板不比底板宽的（桥墩等）不认；要支持 T 梁轮廓时再扩。
+    """
+    rings: dict[Any, list[tuple[float, float]]] = {}
+    for row in matrix.as_list() if matrix is not None else []:
+        if len(row) != 3 or any(_num(v) is None for v in row):
+            return {}
+        rings.setdefault(row[0], []).append((float(row[1]), float(row[2])))
+    if len(rings) < 2 or any(len(r) < 3 for r in rings.values()):
+        return {}
+    outer, *holes = rings.values()
+    ys, zs = [y for y, _ in outer], [z for _, z in outer]
+    top, bottom = max(zs), min(zs)
+    foot = [y for y, z in outer if z - bottom < 1e-3]
+    if max(ys) - min(ys) <= max(foot) - min(foot) + 1e-3:
+        return {}
+    webs, cells, faces = [], [], []
+    holes.sort(key=lambda r: min(y for y, _ in r))
+    for hole in holes:
+        hz = [z for _, z in hole]
+        z = (max(hz) + min(hz)) / 2 + 1e-6
+        inner, skin = _crossings(hole, z), _crossings(outer, z)
+        if len(inner) < 2 or len(skin) < 2:
+            return {}
+        cells.append(inner[-1] - inner[0])
+        faces.append((skin[0], inner[0], inner[-1], skin[-1]))
+    webs = [faces[0][1] - faces[0][0], faces[-1][3] - faces[-1][2]]
+    webs += [b[1] - a[2] for a, b in zip(faces, faces[1:])]
+    if min(webs) <= 0:
+        return {}
+
+    def area(ring: list[tuple[float, float]]) -> float:
+        return abs(sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(ring, ring[1:] + ring[:1]))) / 2
+
+    axis = (max(foot) + min(foot)) / 2
+    edges = [[z for y, z in outer if abs(y - e) < 1e-3] for e in (min(ys), max(ys))]
+    return {
+        "h": top - bottom,
+        "tt": min(top - max(z for _, z in r) for r in holes),
+        "tb": min(min(z for _, z in r) - bottom for r in holes),
+        "tw": min(webs),
+        "bt_l": axis - min(ys), "bt_r": max(ys) - axis,
+        "bb_l": axis - min(foot), "bb_r": max(foot) - axis,
+        "bc_l": faces[0][0] - min(ys), "bc_r": max(ys) - faces[-1][3],
+        "tc_l": max(edges[0]) - min(edges[0]), "tc_r": max(edges[1]) - min(edges[1]),
+        "n_cell": len(holes), "cells": cells,
+        "area": area(outer) - sum(area(r) for r in holes),
+    }
+
+
 # ──────────────────────────────────────────────
 # 钢束
 # ──────────────────────────────────────────────
@@ -297,8 +358,13 @@ def from_calls(calls: Iterable[PythonCall], source: str | None = None) -> Model:
     model = Model(source=source)
     deferred: list[tuple[str, dict[str, Any]]] = []  # 组定义、边界指派，读完全部实体后回放
 
+    matrices: dict[str, Any] = {}
+
     for call in calls:
         name, raw = call.command, call.arguments
+        if name == "Matrix":  # 各截面常重复使用同一个矩阵名，取截面命令之前最近的一份
+            matrices[call.args[0]] = call.args[1]
+            continue
         if not raw:
             continue
         if name == "Node":
@@ -325,6 +391,8 @@ def from_calls(calls: Iterable[PythonCall], source: str | None = None) -> Model:
         elif name == "Section":
             section = _parse_section(raw)
             if section is not None:
+                if section["type"] == "CUSTOM":
+                    section.update(_box_from_contour(matrices.get(raw.get("contour_matrix"))))
                 model.sections[section["no"]] = section
         elif name == "Material":
             no = _int(raw.get("no"))
@@ -497,6 +565,10 @@ def from_calls(calls: Iterable[PythonCall], source: str | None = None) -> Model:
             coeffs = [n for n in (_num(x) for x in raw.get("factors") or []) if n is not None]
             if coeffs:
                 model.trans_reduction.append(coeffs)
+        elif name == "LiveAnalOpt":
+            lanes = _int(raw.get("max_lanes"))
+            if lanes is not None:
+                model.live_max_lanes.append(lanes)
 
     # 组与边界指派放到最后回放：op 里的 * / aa / ra 要对着已建完的单元、边界、节点展开
     element_ids = [e["no"] for e in model.elements]

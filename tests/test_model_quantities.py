@@ -354,3 +354,38 @@ def test_numeric_section_name_is_not_height():
     assert model.sections[1]["name"] == "001"
     assert model.sections[2]["name"] == "33.6"
     assert quantities(model)["H_root"] == 3.6
+
+
+def _custom(rows: list, no: int = 1) -> str:
+    text = f"*dim,M,{len(rows)},3;\n"
+    text += "".join(f"M[{i},{j}] = {v};\n" for i, r in enumerate(rows) for j, v in enumerate(r))
+    return text + f"Sec,{no},梁,CUSTOM,M;\n"
+
+
+_OUTER = [(1, -6, 0), (1, -6, -0.2), (1, -3, -0.5), (1, -3, -4), (1, 3, -4), (1, 3, -0.5), (1, 6, -0.2), (1, 6, 0)]
+_HOLE = [(2, -2.5, -0.3), (2, 2.5, -0.3), (2, 2.5, -3.6), (2, -2.5, -3.6)]
+
+
+def test_custom_box_contour_dimensions():
+    # 两个截面重复用同一个矩阵名：各取自己之前的那份
+    deep = [(r, y, -5 if z == -4 else z) for r, y, z in _OUTER] + _HOLE
+    m = read_out(_custom(_OUTER + _HOLE) + _custom(deep, 2))
+    s = m.sections[1]
+    expected = {"h": 4, "tt": 0.3, "tb": 0.4, "tw": 0.5, "bt_l": 6, "bb_r": 3, "bc_l": 3, "tc_l": 0.2, "n_cell": 1}
+    assert all(abs(s[k] - v) < 1e-9 for k, v in expected.items())
+    assert abs(s["area"] - (6 * 4 + 2 * 3 * (0.2 + 0.5) / 2 - 5 * 3.3)) < 1e-9
+    assert m.sections[2]["h"] == 5
+
+
+def test_custom_contour_without_flange_is_not_girder():
+    pier = [(1, -3, 0), (1, -3, -3), (1, 3, -3), (1, 3, 0), (2, -2, -1), (2, 2, -1), (2, 2, -2), (2, -2, -2)]
+    assert read_out(_custom(pier)).sections[1]["h"] is None
+    assert read_out(_custom(_OUTER)).sections[1]["h"] is None
+
+
+def test_tendon_length_follows_curve():
+    from pyosis.model.quantities import _tendon_length
+    curves = {"v": {"type": "ARC2D", "pts": [(0, 0, 0), (3, 4, 0)]}, "h": {"type": "ARC2D", "pts": [(0, 0, 0), (3, 0, 0)]},
+              "s": {"type": "GENERAL3D", "pts": [(0, 0, 0, 0), (9, 0, 0, 0)]}}
+    assert _tendon_length({"curves": ["v", "h"]}, curves) == 5
+    assert _tendon_length({"curves": ["s"]}, curves) is None

@@ -428,6 +428,8 @@ def _hollowslab_section_area(sec: dict[str, Any]) -> float | None:
 
 
 def _girder_section_area(sec: dict[str, Any], sec_type: str) -> float | None:
+    if sec_type == "CUSTOM":  # 面积由轮廓算出
+        return sec.get("area")
     if sec_type == "TGIRDER":
         return _tgirder_section_area(sec)
     if sec_type in ("CONVENTIONALBOX", "CONVENTIONAL"):
@@ -513,7 +515,7 @@ def _label(no: int, sec: dict[str, Any]) -> str:
 
 def web_count(sec: dict[str, Any]) -> int:
     t = (sec.get("type") or "").upper()
-    if t.startswith("CONVENTIONAL"):
+    if t.startswith("CONVENTIONAL") or t == "CUSTOM":
         return (sec.get("n_cell") or 1) + 1
     return 1 if t == "TGIRDER" else 2
 
@@ -833,6 +835,17 @@ def _strand_area_m2(diameter_mm: float) -> float:
     return math.pi * (diameter_mm * 1e-3 / 2.0) ** 2
 
 
+def _tendon_length(shape: dict[str, Any], curves: dict[str, dict[str, Any]]) -> float | None:
+    """钢束长度：按控制点折线算（圆弧段略长，差值可忽略）；ARC2D 由平弯、竖弯两条线合成。"""
+    lines = [curves.get(name) for name in shape.get("curves") or []]
+    # 样条的坐标带切向量，不能按控制点切分
+    if not lines or any(not c or not str(c.get("type")).startswith("ARC") or len(c["pts"]) < 2 for c in lines):
+        return None
+    paths = [[p[:-1] for p in c["pts"]] for c in lines]
+    lengths = [sum(math.dist(a, b) for a, b in zip(p, p[1:])) for p in paths]
+    return lengths[0] + sum(n - abs(p[-1][0] - p[0][0]) for n, p in zip(lengths[1:], paths[1:]))
+
+
 def _pst_steel_kg_per_m(
     model: Model,
     elem_lengths: dict[int, float],
@@ -858,7 +871,9 @@ def _pst_steel_kg_per_m(
         linear = float(shape.get("n_num") or 1) * prop["area_m2"] * _STEEL_DENSITY
         found = True
         if use_len:
-            l_t = _group_length(shape.get("group") or shape.get("element_group"), element_groups, elem_lengths)
+            l_t = _tendon_length(shape, model.curves)
+            if l_t is None:
+                l_t = _group_length(shape.get("group") or shape.get("element_group"), element_groups, elem_lengths)
             total_kg += linear * (l_t if l_t is not None else float(girder_length))
         else:
             total_linear += linear
@@ -1177,7 +1192,10 @@ def _entity(item: dict[str, Any]) -> int | None:
 
 
 def _line_kn(raw: dict[str, Any]) -> float:
-    """线荷载竖向集度（kN/m）：I、J 两端 dFZI / dFZJ 取平均。"""
+    """线荷载竖向集度（kN/m）：I、J 两端 dFZI / dFZJ 取平均；DISTRB 取各控制点 Fz 平均。"""
+    points = raw.get("points")
+    if points:  # 每点 9 个：3 个偏移、Fx Fy Fz、Mx My Mz
+        return abs(sum(_num_or0(v) for v in points[5::9]) / len(points[5::9])) / 1000
     fzi = abs(_num_or0(raw.get("fz_i")))
     fzj = abs(_num_or0(raw.get("fz_j", raw.get("fz_i"))))
     return (fzi + fzj) / 2 / 1000
@@ -1187,12 +1205,38 @@ def line_load_cases(loads: list[dict[str, Any]], *keys: str) -> dict[str, float]
     for key in keys:
         cases: dict[str, float] = {}
         for item in loads:
-            if item["type"] not in ("LINE", "BLINE") or not isinstance(item["lc"], str) or key not in item["lc"]:
+            if item["type"] not in ("LINE", "BLINE", "DISTRB") or not isinstance(item["lc"], str) or key not in item["lc"]:
                 continue
             cases[item["lc"]] = max(cases.get(item["lc"], 0.0), _line_kn(item["raw"]))
         if cases:
             return cases
     return {}
+
+
+_NOT_SELF_WEIGHT = ("二期", "铺装", "护栏", "栏杆", "防撞", "管线", "人群", "挂篮", "湿重", "吊架", "风")
+
+
+def _line_self_weight(model: Model, elem_lengths: dict[int, float]) -> dict[str, float] | None:
+    """用线荷载代替 GRAVITY 施加的主梁自重：折算重度（kN/m³）和覆盖的梁长比例。"""
+    weight: dict[int, float] = {}
+    for item in model.loads:
+        lc = str(item["lc"])
+        kind = str((model.load_cases.get(item["lc"]) or {}).get("type") or "").upper()
+        if item["type"] not in ("LINE", "BLINE", "DISTRB") or kind != "CS" or any(k in lc for k in _NOT_SELF_WEIGHT):
+            continue
+        no = _entity(item)
+        weight[no] = weight.get(no, 0.0) + _line_kn(item["raw"])
+    total_len = covered = volume = force = 0.0
+    for e, _, length in girder_segments(model):
+        areas = [section_area(model.sections[s]) for s in (e["sec1"], e["sec2"]) if s in model.sections]
+        if not areas or None in areas:
+            return None
+        total_len += length
+        if weight.get(e["no"]):
+            covered += length
+            volume += sum(areas) / len(areas) * length
+            force += weight[e["no"]] * length
+    return {"unit_weight_kn_m3": force / volume, "coverage": covered / total_len} if volume else None
 
 
 def _gradient_profiles(loads: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -1225,6 +1269,8 @@ def _gradient_profiles(loads: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "T1": t1,
                 "T2": t2,
                 "sign": 1 if t1 > 0 else -0.5,
+                # T、ST 从梁顶量，向下为负；写成正值，温度就加到了梁顶以上
+                "above_top": str(raw.get("g_temp_type")).upper() in ("T", "ST") and top > 1e-6,
                 "top_z": top,
                 "bottom_z": pts[-1][0],
                 "bottom_t": pts[-1][1],
@@ -1416,6 +1462,7 @@ def quantities(model: Model, *, fallback_span: float | None = None) -> dict[str,
         else "CONVENTIONALBOX" if girder_types & {"CONVENTIONALBOX", "CONVENTIONAL"}
         else "SMALLBOX" if "SMALLBOX" in girder_types
         else "HOLLOWSLAB" if "HOLLOWSLAB" in girder_types
+        else "CUSTOM" if "CUSTOM" in girder_types
         else "TGIRDER"
     )
     section_area_avg = _avg_girder_section_area(all_sections, nodes, beams, area_type)
@@ -1730,10 +1777,12 @@ def quantities(model: Model, *, fallback_span: float | None = None) -> dict[str,
         "relaxation_factors": relaxation_factors,
         "two_end_tension_ratio": two_end_tension_ratio,
         "self_weight_factor": self_weight_factor,
+        "line_self_weight": _line_self_weight(model, elem_lengths),
         "pavement_load_kn_m2": pavement_load,
         "guardrail_line_kn_m": guardrail_line,
         "gradient_temperature": _gradient_profiles(model.loads),
         "trans_reduction": model.trans_reduction,
+        "live_max_lanes": model.live_max_lanes,
         "stage_durations": stage_durations,
         "activation_ages": activation_ages,
         "tension_ages": ages,
